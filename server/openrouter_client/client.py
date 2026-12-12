@@ -7,7 +7,7 @@ import httpx
 
 from ..config import get_settings
 
-OpenRouterBaseURL = "https://openrouter.ai/api/v1"
+OpenRouterBaseURL = "https://api.meta.ai/v1"
 
 
 class OpenRouterError(RuntimeError):
