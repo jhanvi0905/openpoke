@@ -9,6 +9,7 @@ from typing import Optional, Set
 from ..agents.execution_agent.batch_manager import ExecutionBatchManager
 from ..agents.execution_agent.runtime import ExecutionResult
 from ..logging_config import logger
+from ..observability import error_fields, new_trace, traced_observation
 from .triggers import TriggerRecord, get_trigger_service
 
 
@@ -90,10 +91,27 @@ class TriggerScheduler:
                 },
             )
             execution_manager = ExecutionBatchManager()
-            result = await execution_manager.execute_agent(
-                trigger.agent_name,
-                instructions,
-            )
+            # A trigger firing is its own trace: no user message started it.
+            with new_trace("trigger-run", "trigger", metadata={"trigger_id": str(trigger.id)}):
+                with traced_observation(
+                    name="trigger-run",
+                    as_type="chain",
+                    # IDs and schedule only; the trigger payload text stays off the trace.
+                    input={"trigger_id": trigger.id, "scheduled_for": trigger.next_trigger},
+                    metadata={
+                        "agent_name": trigger.agent_name,
+                        "recurring": bool(trigger.recurrence_rule),
+                    },
+                ) as trigger_span:
+                    result = await execution_manager.execute_agent(
+                        trigger.agent_name,
+                        instructions,
+                        dispatch_info={"origin": "trigger", "trigger_id": trigger.id},
+                    )
+                    trigger_span.update(
+                        output={"success": result.success, "result_id": result.result_id},
+                        **error_fields(result.error),
+                    )
             if result.success:
                 self._handle_success(trigger, fired_at)
             else:

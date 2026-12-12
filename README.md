@@ -8,7 +8,7 @@ OpenPoke is a simplified, open-source take on [Interaction Company’s](https://
 - Next.js web UI that proxies everything through the shared `.env`, so plugging in API keys is the only setup.
 
 ## Requirements
-- Python 3.10+
+- Python 3.11+
 - Node.js 18+
 - npm 9+
 
@@ -34,19 +34,19 @@ OpenPoke is a simplified, open-source take on [Interaction Company’s](https://
    - Create an API key
    - Set up Gmail integration and get your auth config ID
    - Replace `your_composio_api_key_here` and `your_gmail_auth_config_id_here` in `.env`
-4. **(Required) Create and activate a Python 3.10+ virtualenv:**
+4. **(Required) Create and activate a Python 3.11+ virtualenv:**
    ```bash
-   # Ensure you're using Python 3.10+
-   python3.10 -m venv .venv
+   # Ensure you're using Python 3.11+
+   python3.12 -m venv .venv
    source .venv/bin/activate
    
-   # Verify Python version (should show 3.10+)
+   # Verify Python version (should show 3.11+)
    python --version
    ```
    On Windows (PowerShell):
    ```powershell
-   # Use Python 3.10+ (adjust path as needed)
-   python3.10 -m venv .venv
+   # Use Python 3.11+ (adjust path as needed)
+   python3.12 -m venv .venv
    .\.venv\Scripts\Activate.ps1
    
    # Verify Python version

@@ -4,12 +4,33 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
-from .agent import build_system_prompt, prepare_message_with_history
+from langfuse import propagate_attributes
+
+from .agent import (
+    PROMPT_VERSION,
+    build_system_prompt,
+    prepare_message_with_history,
+    render_active_agents,
+)
 from .tools import ToolResult, get_tool_schemas, handle_tool_call
 from ...config import get_settings
 from ...services.conversation import get_conversation_log, get_working_memory_log
 from ...openrouter_client import request_chat_completion
 from ...logging_config import logger
+from ...observability import (
+    capture_content,
+    content_if_enabled,
+    dispatch_counts,
+    error_fields,
+    estimate_tokens,
+    get_session_id,
+    has_active_trace,
+    new_trace,
+    payload_sizes,
+    traced_observation,
+)
+from ...services.execution import get_agent_roster
+from ...trace_ids import participants_in
 
 
 @dataclass
@@ -39,6 +60,10 @@ class _LoopSummary:
     user_messages: List[str] = field(default_factory=list)
     tool_names: List[str] = field(default_factory=list)
     execution_agents: Set[str] = field(default_factory=set)
+    dispatches: List[Dict[str, Any]] = field(default_factory=list)
+    llm_calls: int = 0
+    drafts_shown: int = 0
+    plain_replies: int = 0
 
 
 class InteractionAgentRuntime:
@@ -63,72 +88,157 @@ class InteractionAgentRuntime:
 
     # Main entry point for processing user messages through the LLM interaction loop
     async def execute(self, user_message: str) -> InteractionResult:
-        """Handle a user-authored message."""
+        """Handle a user-authored message (starts a new trace).
 
-        try:
-            transcript_before = self._load_conversation_transcript()
-            self.conversation_log.record_user_message(user_message)
+        When called inside an existing trace (e.g. a Langfuse dataset experiment
+        task), the caller owns the trace name and session, so we only add the
+        tag; otherwise experiment runs would be filed under the live conversation.
+        """
 
-            system_prompt = build_system_prompt()
-            messages = prepare_message_with_history(
-                user_message, transcript_before, message_type="user"
-            )
-
-            logger.info("Processing user message through interaction agent")
-            summary = await self._run_interaction_loop(system_prompt, messages)
-
-            final_response = self._finalize_response(summary)
-
-            if final_response and not summary.user_messages:
-                self.conversation_log.record_reply(final_response)
-
-            return InteractionResult(
-                success=True,
-                response=final_response,
-                execution_agents_used=len(summary.execution_agents),
-            )
-
-        except Exception as exc:
-            logger.error("Interaction agent failed", extra={"error": str(exc)})
-            return InteractionResult(
-                success=False,
-                response="",
-                error=str(exc),
-            )
+        if has_active_trace():
+            with propagate_attributes(tags=["user-turn"]):
+                return await self._run_traced(user_message, message_type="user")
+        with new_trace("user-turn", "user-turn"):
+            return await self._run_traced(user_message, message_type="user")
 
     # Handle incoming messages from execution agents and generate appropriate responses
-    async def handle_agent_message(self, agent_message: str) -> InteractionResult:
-        """Process a status update emitted by an execution agent."""
+    async def handle_agent_message(
+        self,
+        agent_message: str,
+        result_ids: Optional[List[str]] = None,
+    ) -> InteractionResult:
+        """Process a status update emitted by an execution agent.
 
-        try:
-            transcript_before = self._load_conversation_transcript()
-            self.conversation_log.record_agent_message(agent_message)
+        Runs inside the ``deliver-results`` span, so it joins the trace of the
+        execution that completed the batch. Callers without a trace (e.g. a
+        future background notifier) get their own ``agent-message`` trace in the
+        current session instead of an unnamed orphan.
+        """
 
-            system_prompt = build_system_prompt()
-            messages = prepare_message_with_history(
-                agent_message, transcript_before, message_type="agent"
+        if has_active_trace():
+            return await self._run_traced(
+                agent_message, message_type="agent", result_ids=result_ids or []
+            )
+        with new_trace("agent-message", "agent-message"):
+            return await self._run_traced(
+                agent_message, message_type="agent", result_ids=result_ids or []
             )
 
-            logger.info("Processing execution agent results")
-            summary = await self._run_interaction_loop(system_prompt, messages)
+    # Shared traced wrapper for user turns and agent-result turns
+    async def _run_traced(
+        self,
+        text: str,
+        *,
+        message_type: str,
+        result_ids: Optional[List[str]] = None,
+    ) -> InteractionResult:
+        system_prompt = build_system_prompt()
+        is_user = message_type == "user"
+
+        with traced_observation(
+            name="interaction-agent",
+            as_type="agent",
+            # Only the user's own turn carries text. Agent results, and the replies
+            # written from them, can quote emails, so they need the opt-in.
+            input=text if is_user else content_if_enabled(text),
+            version=PROMPT_VERSION,
+        ) as span:
+            roster_text = render_active_agents()  # reloads roster.json
+            roster_names = get_agent_roster().get_agents()
+            span.update(
+                metadata={
+                    "turn_kind": "user-turn" if is_user else "agent-result",
+                    "roster_size": len(roster_names),
+                    "roster_names_shown": roster_names,
+                    "roster_tokens_est": estimate_tokens(roster_text),
+                    "prompt_version": PROMPT_VERSION,
+                    "result_ids": result_ids or [],
+                    "result_dispatch_counts": dispatch_counts(result_ids or []),
+                    "flags": {
+                        "trace_content": capture_content(),
+                        "summarization": self.settings.summarization_enabled,
+                    },
+                }
+            )
+
+            # Filled in as the run progresses, so a failed run keeps its metrics.
+            summary = _LoopSummary()
+            result, prompt_tokens_est = await self._process(
+                text, system_prompt, message_type, roster_text, summary
+            )
+
+            reply = result.response
+            if not reply and summary.drafts_shown:
+                reply = "(email draft shown to the user)"
+            span.update(
+                output=(reply if is_user else content_if_enabled(reply)) or None,
+                metadata={
+                    "prompt_tokens_est": prompt_tokens_est,
+                    "llm_calls": summary.llm_calls,
+                    "tools_called": summary.tool_names,
+                    "dispatches": summary.dispatches,
+                    # Everything the user saw: messages, drafts and plain-text replies.
+                    "user_messages_sent": (
+                        len(summary.user_messages) + summary.drafts_shown + summary.plain_replies
+                    ),
+                    "drafts_shown": summary.drafts_shown,
+                    "flag_possible_duplicate": any(
+                        d.get("flag_possible_duplicate") for d in summary.dispatches
+                    ),
+                },
+                **error_fields(result.error),
+            )
+            return result
+
+    # Run one interaction turn: log the message, loop with the LLM, record the reply
+    async def _process(
+        self,
+        text: str,
+        system_prompt: str,
+        message_type: str,
+        active_agents: str,
+        summary: _LoopSummary,
+    ) -> tuple[InteractionResult, int]:
+        prompt_tokens_est = 0
+        try:
+            transcript_before = self._load_conversation_transcript()
+            if message_type == "user":
+                self.conversation_log.record_user_message(text)
+                logger.info("Processing user message through interaction agent")
+            else:
+                self.conversation_log.record_agent_message(text)
+                logger.info("Processing execution agent results")
+
+            messages = prepare_message_with_history(
+                text, transcript_before, message_type=message_type, active_agents=active_agents
+            )
+            prompt_tokens_est = estimate_tokens(system_prompt) + sum(
+                estimate_tokens(str(m.get("content") or "")) for m in messages
+            )
+
+            await self._run_interaction_loop(system_prompt, messages, summary)
 
             final_response = self._finalize_response(summary)
 
             if final_response and not summary.user_messages:
                 self.conversation_log.record_reply(final_response)
+                summary.plain_replies += 1
 
-            return InteractionResult(
-                success=True,
-                response=final_response,
-                execution_agents_used=len(summary.execution_agents),
+            return (
+                InteractionResult(
+                    success=True,
+                    response=final_response,
+                    execution_agents_used=len(summary.execution_agents),
+                ),
+                prompt_tokens_est,
             )
 
         except Exception as exc:
-            logger.error("Interaction agent (agent message) failed", extra={"error": str(exc)})
-            return InteractionResult(
-                success=False,
-                response="",
-                error=str(exc),
+            label = "Interaction agent" if message_type == "user" else "Interaction agent (agent message)"
+            logger.error(f"{label} failed", extra={"error": str(exc)})
+            return (
+                InteractionResult(success=False, response="", error=str(exc)),
+                prompt_tokens_est,
             )
 
     # Core interaction loop that handles LLM calls and tool executions until completion
@@ -136,12 +246,12 @@ class InteractionAgentRuntime:
         self,
         system_prompt: str,
         messages: List[Dict[str, Any]],
-    ) -> _LoopSummary:
+        summary: _LoopSummary,
+    ) -> None:
         """Iteratively query the LLM until it issues a final response."""
 
-        summary = _LoopSummary()
-
         for iteration in range(self.MAX_TOOL_ITERATIONS):
+            summary.llm_calls += 1
             response = await self._make_llm_call(system_prompt, messages)
             assistant_message = self._extract_assistant_message(response)
 
@@ -175,6 +285,10 @@ class InteractionAgentRuntime:
 
                 if result.user_message:
                     summary.user_messages.append(result.user_message)
+                if result.draft_shown:
+                    summary.drafts_shown += 1
+                if result.trace_info:
+                    summary.dispatches.append(result.trace_info)
 
                 tool_message = {
                     "role": "tool",
@@ -187,8 +301,6 @@ class InteractionAgentRuntime:
 
         if not summary.user_messages and not summary.last_assistant_text:
             logger.warning("Interaction loop exited without assistant content")
-
-        return summary
 
     # Load conversation history, preferring summarized version if available
     def _load_conversation_transcript(self) -> str:
@@ -216,6 +328,9 @@ class InteractionAgentRuntime:
             system=system_prompt,
             api_key=self.api_key,
             tools=self.tool_schemas,
+            observation_name="decide-next-action",
+            # Same key for every run in a conversation, so runs reuse the cached history prefix.
+            prompt_cache_key=f"interaction-{get_session_id()}",
         )
 
     # Extract the assistant's message from the OpenRouter API response structure
@@ -283,8 +398,45 @@ class InteractionAgentRuntime:
 
         return {}, f"unsupported argument type: {type(raw_arguments).__name__}"
 
-    # Execute tool calls with error handling and logging, returning standardized results
+    # Execute tool calls inside a Langfuse `tool` observation
     def _execute_tool(self, tool_call: _ToolCall) -> ToolResult:
+        """Run a tool and trace it.
+
+        A successful ``send_message_to_agent`` already appears as the
+        ``execution-agent`` observation, so only its failures are traced here.
+        """
+
+        dispatched: Optional[ToolResult] = None
+        if tool_call.name == "send_message_to_agent":
+            dispatched = self._run_tool(tool_call)
+            if dispatched.success:
+                return dispatched
+
+        with traced_observation(
+            name=tool_call.name,
+            as_type="tool",
+            input=content_if_enabled(tool_call.arguments),
+        ) as observation:
+            result = dispatched or self._run_tool(tool_call)
+            error = None
+            if not result.success:
+                payload = result.payload
+                error = (payload.get("error") if isinstance(payload, dict) else None) or "Tool failed"
+            observation.update(
+                output=content_if_enabled(result.payload),
+                metadata={
+                    "status": "success" if result.success else "failed",
+                    "success": result.success,
+                    "tool_call_id": tool_call.identifier,
+                    "participants": participants_in(tool_call.arguments),
+                    **payload_sizes(tool_call.arguments, result.payload),
+                },
+                **error_fields(error),
+            )
+            return result
+
+    # Execute tool calls with error handling and logging, returning standardized results
+    def _run_tool(self, tool_call: _ToolCall) -> ToolResult:
         """Execute a tool call and convert low-level errors into structured results."""
 
         if "__invalid_arguments__" in tool_call.arguments:
@@ -294,7 +446,7 @@ class InteractionAgentRuntime:
 
         try:
             self._log_tool_invocation(tool_call, stage="start")
-            result = handle_tool_call(tool_call.name, tool_call.arguments)
+            result = handle_tool_call(tool_call.name, tool_call.arguments, tool_call.identifier)
         except Exception as exc:  # pragma: no cover - defensive
             logger.error(
                 "Tool execution crashed",

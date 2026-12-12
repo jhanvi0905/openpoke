@@ -22,8 +22,10 @@ yarn-error.log*
 
 # Python
 .venv/
+.venv-*/
 __pycache__/
 *.pyc
+.venv-py310-backup
 
 # Database files
 *.db
@@ -44,3 +46,6 @@ server/venv/
 # Generated documentation / analysis artifacts
 server/repomix-output.txt
 server/plans/
+graphify-out/
+.archify/
+.vscode/

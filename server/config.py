@@ -28,6 +28,9 @@ def _load_env_file() -> None:
 _load_env_file()
 
 
+# Where runtime state lives. Overridable so tests never touch the real data.
+DATA_DIR = Path(os.getenv("OPENPOKE_DATA_DIR") or Path(__file__).resolve().parent / "data")
+
 DEFAULT_APP_NAME = "OpenPoke Server"
 DEFAULT_APP_VERSION = "0.3.0"
 
@@ -37,6 +40,10 @@ def _env_int(name: str, fallback: int) -> int:
         return int(os.getenv(name, str(fallback)))
     except (TypeError, ValueError):
         return fallback
+
+
+def _env_flag(name: str) -> bool:
+    return (os.getenv(name) or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 class Settings(BaseModel):
@@ -66,6 +73,9 @@ class Settings(BaseModel):
     cors_allow_origins_raw: str = Field(default=os.getenv("OPENPOKE_CORS_ALLOW_ORIGINS", "*"))
     enable_docs: bool = Field(default=os.getenv("OPENPOKE_ENABLE_DOCS", "1") != "0")
     docs_url: Optional[str] = Field(default=os.getenv("OPENPOKE_DOCS_URL", "/docs"))
+
+    # Tracing: also send prompts, replies and tool payloads (ignored in production)
+    trace_content: bool = Field(default=_env_flag("OPENPOKE_TRACE_CONTENT"))
 
     # Summarisation controls
     conversation_summary_threshold: int = Field(default=100)

@@ -7,6 +7,13 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from server.config import get_settings
 from server.logging_config import logger
+from server.observability import (
+    content_if_enabled,
+    error_fields,
+    estimate_tokens,
+    payload_sizes,
+    traced_observation,
+)
 from server.openrouter_client import request_chat_completion
 from server.services.execution import get_execution_agent_logs
 from server.services.gmail import (
@@ -16,6 +23,7 @@ from server.services.gmail import (
     get_active_gmail_user_id,
     parse_gmail_fetch_response,
 )
+from server.trace_ids import participants_in, thread_ids_in
 from .gmail_internal import GMAIL_FETCH_EMAILS_SCHEMA
 from .schemas import (
     GmailSearchEmail,
@@ -26,7 +34,7 @@ from .schemas import (
     TASK_TOOL_NAME,
     get_completion_schema,
 )
-from .system_prompt import get_system_prompt
+from .system_prompt import PROMPT_VERSION, get_system_prompt, prompt_date
 
 # Constants
 MAX_LLM_ITERATIONS = 8
@@ -147,12 +155,17 @@ async def _run_email_search(
         )
         
         # Get LLM response
+        today = prompt_date()
         response = await request_chat_completion(
             model=model,
             messages=messages,
-            system=get_system_prompt(),
+            system=get_system_prompt(today),
             api_key=api_key,
             tools=[GMAIL_FETCH_EMAILS_SCHEMA, _COMPLETION_TOOL_SCHEMA],
+            observation_name="search-email-query",
+            prompt_cache_key="search-email",
+            prompt_version=PROMPT_VERSION,
+            trace_metadata={"prompt_date": today},
         )
         
         # Process assistant response
@@ -236,11 +249,15 @@ async def _execute_tool_calls(
             query = arguments.get("query") if arguments else None
             logger.warning(f"[EMAIL_SEARCH] Tool argument parsing failed: {parse_error}")
             responses.append(_create_error_response(call_id, query, parse_error))
+            _trace_tool_call(name, call.get("id"), raw_arguments, error=parse_error)
 
         elif name == COMPLETE_TOOL_NAME:
             # Handle completion tool - signals end of search
             completion_ids_candidate, response_data = _handle_completion_tool(arguments)
             responses.append(_create_success_response(call_id, response_data))
+            _trace_tool_call(
+                name, call.get("id"), arguments, response_data, error=response_data.get("error")
+            )
             if completion_ids_candidate is not None:
                 logger.info(f"[EMAIL_SEARCH] LLM selected {len(completion_ids_candidate)} emails")
                 completion_ids = completion_ids_candidate
@@ -256,6 +273,7 @@ async def _execute_tool_calls(
                 queries=queries,
                 emails=emails,
                 composio_user_id=composio_user_id,
+                tool_call_id=call.get("id"),
             )
             response_data = result_model.model_dump(exclude_none=True)
             
@@ -273,8 +291,33 @@ async def _execute_tool_calls(
             error = f"Unsupported tool: {name}"
             logger.warning(f"[EMAIL_SEARCH] Unsupported tool: {name}")
             responses.append(_create_error_response(call_id, query, error))
+            _trace_tool_call(name, call.get("id"), arguments, error=error)
 
     return responses, completion_ids
+
+
+# Record a search-loop tool call that does not go through the Gmail fetch observation
+def _trace_tool_call(
+    name: str,
+    tool_call_id: Optional[str],
+    arguments: Any,
+    result: Any = None,
+    error: Optional[str] = None,
+) -> None:
+    with traced_observation(
+        name=name or "unknown-tool", as_type="tool", input=content_if_enabled(arguments)
+    ) as observation:
+        metadata: Dict[str, Any] = {
+            "status": "failed" if error else "success",
+            "success": not error,
+            "tool_call_id": tool_call_id,
+            **payload_sizes(arguments, result),
+        }
+        if isinstance(result, dict) and "message_ids" in result:
+            metadata["selected_count"] = len(result["message_ids"])
+        observation.update(
+            output=content_if_enabled(result), metadata=metadata, **error_fields(error)
+        )
 
 
 # Perform Gmail search using Composio and process results
@@ -284,10 +327,12 @@ async def _perform_search(
     queries: List[str],
     emails: Dict[str, GmailSearchEmail],
     composio_user_id: str,
+    tool_call_id: Optional[str] = None,
 ) -> EmailSearchToolResult:
     query = (arguments.get("query") or "").strip()
     if not query:
         logger.warning(f"[EMAIL_SEARCH] Search called with empty query")
+        _trace_tool_call(SEARCH_TOOL_NAME, tool_call_id, arguments, error=ERROR_QUERY_REQUIRED)
         return EmailSearchToolResult(
             status="error",
             error=ERROR_QUERY_REQUIRED,
@@ -311,26 +356,55 @@ async def _perform_search(
         description=f"{TASK_TOOL_NAME} search | query={query} | max_results={max_results}",
     )
 
-    try:
-        raw_result = execute_gmail_tool(
-            "GMAIL_FETCH_EMAILS",
-            composio_user_id,
-            arguments=composio_arguments,
-        )
-    except Exception as exc:
-        logger.error(f"[EMAIL_SEARCH] Gmail API failed for '{query}': {exc}")
-        return EmailSearchToolResult(
-            status="error",
-            query=query,
-            error=str(exc),
-        )
+    # One retriever per Gmail query: shows how many fetches a search needed, their
+    # latency, and how many results each fed back into the next LLM call. The
+    # query text itself stays off the trace unless content capture is opted in.
+    with traced_observation(
+        name="fetch-emails",
+        as_type="retriever",
+        input=content_if_enabled({"query": query, "max_results": max_results}),
+        metadata={
+            "tool_call_id": tool_call_id,
+            "max_results": max_results,
+            "query_tokens_est": estimate_tokens(query),
+        },
+    ) as observation:
+        try:
+            raw_result = execute_gmail_tool(
+                "GMAIL_FETCH_EMAILS",
+                composio_user_id,
+                arguments=composio_arguments,
+            )
+        except Exception as exc:
+            logger.error(f"[EMAIL_SEARCH] Gmail API failed for '{query}': {exc}")
+            observation.update(
+                metadata={"status": "failed", "success": False}, **error_fields(exc)
+            )
+            return EmailSearchToolResult(
+                status="error",
+                query=query,
+                error=str(exc),
+            )
 
-    processed_emails, next_page_token = parse_gmail_fetch_response(
-        raw_result,
-        query=query,
-        cleaner=_EMAIL_CLEANER,
-    )
-    parsed_emails = [_processed_to_schema(email) for email in processed_emails]
+        processed_emails, next_page_token = parse_gmail_fetch_response(
+            raw_result,
+            query=query,
+            cleaner=_EMAIL_CLEANER,
+        )
+        parsed_emails = [_processed_to_schema(email) for email in processed_emails]
+        email_fields = [email.model_dump() for email in parsed_emails]
+        observation.update(
+            output=content_if_enabled([email.id for email in parsed_emails]),
+            metadata={
+                "status": "success",
+                "success": True,
+                "result_count": len(parsed_emails),
+                "has_next_page": bool(next_page_token),
+                "thread_ids": thread_ids_in(email_fields),
+                "participants": participants_in(email_fields),
+                **payload_sizes(arguments, email_fields),
+            },
+        )
 
     queries.append(query)
     for email in parsed_emails:

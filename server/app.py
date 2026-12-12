@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from .config import get_settings
 from .logging_config import configure_logging, logger
+from .observability import flush_tracing, get_langfuse
 from .routes import api_router
 from .services import get_important_email_watcher, get_trigger_scheduler
 
@@ -68,6 +69,7 @@ app.include_router(api_router)
 @app.on_event("startup")
 # Initialize background services (trigger scheduler and email watcher) when the app starts
 async def _start_trigger_scheduler() -> None:
+    get_langfuse()  # initialise once; logs a single warning if keys are missing
     scheduler = get_trigger_scheduler()
     await scheduler.start()
     watcher = get_important_email_watcher()
@@ -81,6 +83,7 @@ async def _stop_trigger_scheduler() -> None:
     await scheduler.stop()
     watcher = get_important_email_watcher()
     await watcher.stop()
+    flush_tracing()
 
 
 __all__ = ["app"]

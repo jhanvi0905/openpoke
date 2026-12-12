@@ -1,0 +1,406 @@
+"""Langfuse tracing helpers.
+
+Every traced code path goes through ``traced_observation()``. When the Langfuse
+keys are missing the client is created with ``tracing_enabled=False``, and when
+it cannot be created at all a no-op stands in, so the app runs unchanged.
+
+What we send: metrics, names, IDs (see ``trace_ids``) and error categories. The
+single exception is the root of a user turn, whose input/output are the user's
+chat message and the reply shown to them.
+
+``OPENPOKE_TRACE_CONTENT=1`` is an explicit opt-in (default off, ignored when
+``LANGFUSE_TRACING_ENVIRONMENT=production``) that also records prompts,
+completions, tool arguments/results, replies built from agent results, and full
+error text. It exists for building eval datasets and running LLM-as-a-judge on
+generations and tools during development.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import threading
+import uuid
+from collections import OrderedDict
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Union
+
+from langfuse import Langfuse, propagate_attributes
+from opentelemetry import context as otel_context
+from opentelemetry import trace as otel_trace
+
+from .config import DATA_DIR, get_settings
+from .logging_config import logger
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_SESSION_FILE = DATA_DIR / "langfuse_session_id.txt"
+
+# Error text can quote provider responses or email content, so only these known,
+# content-free messages reach a trace by default.
+_SAFE_ERROR_RE = re.compile(
+    r"^(OpenRouter request failed \(\d{3}\)|OpenRouter request failed|OpenRouter API key not configured"
+    r"|LLM response did not include an assistant message|LLM did not return a final response"
+    r"|Reached tool iteration limit|Email search orchestrator exceeded iteration limit"
+    r"|Gmail not connected|Timeout$|Unknown tool|Unsupported tool|Missing required arguments"
+    r"|Invalid JSON|invalid json|Invalid arguments format|decoded arguments were not an object"
+    r"|unsupported argument type|Failed to parse tool arguments|Tool arguments must be an object"
+    r"|(query|message_ids) parameter is required|message_ids must be provided as a list"
+    r"|search_query must not be empty|trigger_id must be an integer|No event loop available"
+    r"|Failed to execute|Email search failed|Tool failed)"
+)
+
+
+class _NoopObservation:
+    """Stands in for an observation when no Langfuse client could be created."""
+
+    def update(self, **_: Any) -> "_NoopObservation":
+        return self
+
+
+class _NoopLangfuse:
+    """The few client methods the app uses, doing nothing."""
+
+    @contextmanager
+    def start_as_current_observation(self, **_: Any) -> Iterator[_NoopObservation]:
+        yield _NoopObservation()
+
+    def update_current_span(self, **_: Any) -> None:
+        return None
+
+    def flush(self) -> None:
+        return None
+
+
+TracingClient = Union[Langfuse, _NoopLangfuse]
+
+_client: Optional[TracingClient] = None
+_client_lock = threading.Lock()
+_session_lock = threading.Lock()
+
+# Times each execution result was handed to the interaction agent. In-process
+# only, and bounded so a long-running server does not accumulate old results.
+_MAX_TRACKED_RESULTS = 1000
+_dispatch_counts: "OrderedDict[str, int]" = OrderedDict()
+
+_LANGFUSE_SCOPE = "langfuse-sdk"
+_PLACEHOLDER_MARKERS = ("your_", "_here")
+
+
+def get_langfuse() -> TracingClient:
+    """Return the process-wide Langfuse client, creating it on first use."""
+
+    global _client
+    if _client is not None:
+        return _client
+    with _client_lock:
+        if _client is None:
+            _client = _create_client()
+    return _client
+
+
+def _keys_configured() -> bool:
+    keys = [os.getenv("LANGFUSE_PUBLIC_KEY") or "", os.getenv("LANGFUSE_SECRET_KEY") or ""]
+    # Values copied unchanged from .env.example are placeholders, not keys.
+    return all(k.strip() and not any(m in k for m in _PLACEHOLDER_MARKERS) for k in keys)
+
+
+def _create_client() -> TracingClient:
+    has_keys = _keys_configured()
+    if not has_keys:
+        logger.warning(
+            "Langfuse keys not set (LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY); tracing disabled"
+        )
+    try:
+        client = Langfuse(tracing_enabled=has_keys, release=resolve_release())
+    except Exception as exc:  # tracing must never break the app
+        logger.warning(f"Langfuse init failed; tracing disabled: {exc}")
+        return _NoopLangfuse()
+    if has_keys and capture_content():
+        logger.warning("OPENPOKE_TRACE_CONTENT is on: prompts and tool payloads are sent to Langfuse")
+    return client
+
+
+def resolve_release() -> Optional[str]:
+    """Release tag for traces: ``LANGFUSE_RELEASE`` if set, else the git commit.
+
+    Returning ``None`` lets the SDK fall back to its own env lookups
+    (``LANGFUSE_RELEASE`` and common CI variables). A ``-dirty`` suffix marks
+    runs from a working tree with uncommitted changes.
+    """
+
+    if os.getenv("LANGFUSE_RELEASE"):
+        return None
+    try:
+        sha = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=_REPO_ROOT, capture_output=True, text=True, timeout=2, check=True,
+        ).stdout.strip()
+        if not sha:
+            return None
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            cwd=_REPO_ROOT, capture_output=True, text=True, timeout=2,
+        ).stdout.strip()
+        return f"{sha}-dirty" if dirty else sha
+    except Exception:
+        return None
+
+
+def capture_content() -> bool:
+    """True when the opt-in content flag is on and we are not in production."""
+
+    if not get_settings().trace_content:
+        return False
+    environment = (os.getenv("LANGFUSE_TRACING_ENVIRONMENT") or "").strip().lower()
+    return environment not in {"production", "prod"}
+
+
+def content_if_enabled(value: Any) -> Any:
+    """Return ``value`` only when content capture is opted in, else ``None``."""
+
+    return value if capture_content() else None
+
+
+def error_fields(error: Any, level: str = "ERROR") -> Dict[str, str]:
+    """``level``/``status_message`` for an observation, or ``{}`` when ``error`` is empty.
+
+    Accepts an exception or an error string. Only the error's category is sent
+    unless content capture is on; the full text is in the server log.
+    """
+
+    if not error:
+        return {}
+    text = str(error)
+    if capture_content():
+        return {"level": level, "status_message": text[:500] or type(error).__name__}
+    known = _SAFE_ERROR_RE.match(text)
+    if known:
+        label = known.group(0)
+    elif isinstance(error, BaseException):
+        label = type(error).__name__
+    else:
+        label = "error (details in server log)"
+    return {"level": level, "status_message": label}
+
+
+@contextmanager
+def traced_observation(name: str, as_type: str = "span", **kwargs: Any) -> Iterator[Any]:
+    """Open a Langfuse observation that records failures without leaking their text.
+
+    Exceptions are re-raised after the span has closed: letting one pass through
+    the span makes OpenTelemetry attach its full message and stack trace.
+    """
+
+    failure: Optional[BaseException] = None
+    with get_langfuse().start_as_current_observation(name=name, as_type=as_type, **kwargs) as observation:
+        try:
+            yield observation
+        except BaseException as exc:
+            failure = exc
+            observation.update(**error_fields(exc))
+    if failure is not None:
+        raise failure
+
+
+@contextmanager
+def new_trace(name: str, *tags: str, metadata: Optional[Dict[str, str]] = None) -> Iterator[None]:
+    """Start a separate, named trace in the current conversation's session."""
+
+    with detached_trace_context(), propagate_attributes(
+        session_id=get_session_id(), trace_name=name, tags=list(tags), metadata=metadata
+    ):
+        yield
+
+
+@contextmanager
+def detached_trace_context() -> Iterator[None]:
+    """Run the block with an empty OTel context, so anything traced inside it
+    starts a new trace instead of joining (and inheriting the attributes of)
+    the trace that happened to schedule it."""
+
+    token = otel_context.attach(otel_context.Context())
+    try:
+        yield
+    finally:
+        otel_context.detach(token)
+
+
+def has_active_trace() -> bool:
+    """True when a *Langfuse* observation is active in the current context.
+
+    Other OTel spans do not count: FastAPI (>=0.1xx) opens a ``fastapi.endpoint``
+    span for every request, which Langfuse does not export. Treating that as an
+    active trace would make user turns lose their trace name and session.
+    """
+
+    try:
+        span = otel_trace.get_current_span()
+        if not span.get_span_context().is_valid:
+            return False
+        scope = getattr(span, "instrumentation_scope", None)
+        return getattr(scope, "name", None) == _LANGFUSE_SCOPE
+    except Exception:  # pragma: no cover - defensive
+        return False
+
+
+def set_langfuse_client(client: Optional[TracingClient]) -> None:
+    """Swap the client (tests use an in-memory exporter)."""
+
+    global _client
+    with _client_lock:
+        _client = client
+
+
+def flush_tracing() -> None:
+    """Send buffered spans; safe to call when tracing is disabled."""
+
+    if _client is None:
+        return
+    try:
+        _client.flush()
+    except Exception as exc:  # pragma: no cover - never break shutdown
+        logger.warning(f"Langfuse flush failed: {exc}")
+
+
+def get_session_id() -> str:
+    """Return the current conversation's session ID, creating one if needed."""
+
+    with _session_lock:
+        try:
+            existing = _SESSION_FILE.read_text(encoding="utf-8").strip()
+            if existing:
+                return existing
+        except FileNotFoundError:
+            pass
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning(f"Failed to read Langfuse session ID: {exc}")
+        return _write_session_id()
+
+
+def rotate_session_id() -> str:
+    """Start a new conversation session (called when chat history is cleared)."""
+
+    with _session_lock:
+        return _write_session_id()
+
+
+def _write_session_id() -> str:
+    session_id = str(uuid.uuid4())
+    try:
+        _SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _SESSION_FILE.write_text(session_id, encoding="utf-8")
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning(f"Failed to persist Langfuse session ID: {exc}")
+    return session_id
+
+
+def record_dispatch(result_ids: Iterable[str]) -> Dict[str, int]:
+    """Count one more hand-over of each result; returns the updated counts."""
+
+    ids = list(result_ids)
+    for result_id in ids:
+        _dispatch_counts[result_id] = _dispatch_counts.get(result_id, 0) + 1
+        _dispatch_counts.move_to_end(result_id)
+    while len(_dispatch_counts) > _MAX_TRACKED_RESULTS:
+        _dispatch_counts.popitem(last=False)
+    return dispatch_counts(ids)
+
+
+def dispatch_counts(result_ids: Iterable[str]) -> Dict[str, int]:
+    """How often each result has been handed to the interaction agent."""
+
+    return {result_id: _dispatch_counts.get(result_id, 0) for result_id in result_ids}
+
+
+def payload_sizes(arguments: Any, result: Any) -> Dict[str, int]:
+    """Estimated size of a tool call's input and output: sizes only, never content."""
+
+    return {
+        "args_tokens_est": estimate_tokens(_to_json(arguments)),
+        "result_tokens_est": estimate_tokens(_to_json(result)),
+    }
+
+
+def _to_json(value: Any) -> str:
+    try:
+        return json.dumps(value, default=str)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def estimate_tokens(text: str) -> int:
+    """Rough token estimate (chars / 4); no tokenizer exists for our models."""
+
+    return (len(text) + 3) // 4 if text else 0
+
+
+def prompt_version(prompt: str) -> str:
+    """Short content hash of a system prompt, so edits change the version.
+
+    Pass the template, not the filled-in prompt: a date or agent name inside the
+    text would otherwise produce a new version without any edit.
+    """
+
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:8]
+
+
+def usage_from_response(response: Dict[str, Any]) -> Optional[Dict[str, int]]:
+    """Map an OpenAI-style ``usage`` block to Langfuse's exclusive usage buckets.
+
+    OpenAI-style counts are inclusive (``prompt_tokens`` contains cached tokens,
+    ``completion_tokens`` contains reasoning tokens). Langfuse expects mutually
+    exclusive buckets, so every ``*_tokens_details`` count is moved into its own
+    ``input_*`` / ``output_*`` bucket and subtracted from ``input`` / ``output``.
+    """
+
+    usage = response.get("usage") if isinstance(response, dict) else None
+    if not isinstance(usage, dict):
+        return None
+    details: Dict[str, int] = {}
+    for total_key, bucket in (("prompt_tokens", "input"), ("completion_tokens", "output")):
+        remaining = _as_int(usage.get(total_key))
+        sub = usage.get(total_key.replace("_tokens", "_tokens_details")) or {}
+        if isinstance(sub, dict):
+            for key, value in sub.items():
+                count = _as_int(value)
+                if count <= 0:
+                    continue
+                name = key if key.endswith("_tokens") else f"{key}_tokens"
+                details[f"{bucket}_{name}"] = count
+                remaining -= count
+        details[bucket] = max(remaining, 0)
+    return details
+
+
+def _as_int(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+__all__ = [
+    "capture_content",
+    "content_if_enabled",
+    "detached_trace_context",
+    "dispatch_counts",
+    "error_fields",
+    "estimate_tokens",
+    "flush_tracing",
+    "get_langfuse",
+    "get_session_id",
+    "has_active_trace",
+    "new_trace",
+    "payload_sizes",
+    "prompt_version",
+    "record_dispatch",
+    "resolve_release",
+    "rotate_session_id",
+    "set_langfuse_client",
+    "traced_observation",
+    "usage_from_response",
+]

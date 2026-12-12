@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from .runtime import ExecutionAgentRuntime, ExecutionResult
 from ...logging_config import logger
+from ...observability import content_if_enabled, error_fields, record_dispatch, traced_observation
 
 
 @dataclass
@@ -49,6 +51,7 @@ class ExecutionBatchManager:
         agent_name: str,
         instructions: str,
         request_id: Optional[str] = None,
+        dispatch_info: Optional[Dict[str, Any]] = None,
     ) -> ExecutionResult:
         """Execute an agent asynchronously and buffer the result for batch dispatch."""
 
@@ -57,34 +60,64 @@ class ExecutionBatchManager:
 
         batch_id = await self._register_pending_execution(agent_name, instructions, request_id)
 
-        try:
-            logger.info(f"[{agent_name}] Execution started")
-            runtime = ExecutionAgentRuntime(agent_name=agent_name)
-            result = await asyncio.wait_for(
-                runtime.execute(instructions),
-                timeout=self.timeout_seconds,
-            )
-            status = "SUCCESS" if result.success else "FAILED"
-            logger.info(f"[{agent_name}] Execution finished: {status}")
-        except asyncio.TimeoutError:
-            logger.error(f"[{agent_name}] Execution timed out after {self.timeout_seconds}s")
-            result = ExecutionResult(
-                agent_name=agent_name,
-                success=False,
-                response=f"Execution timed out after {self.timeout_seconds} seconds",
-                error="Timeout",
-            )
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.exception(f"[{agent_name}] Execution failed unexpectedly")
-            result = ExecutionResult(
-                agent_name=agent_name,
-                success=False,
-                response=f"Execution failed: {exc}",
-                error=str(exc),
-            )
-        finally:
-            self._pending.pop(request_id, None)
+        with traced_observation(
+            name="execution-agent",
+            as_type="agent",
+            input=content_if_enabled(instructions),
+            metadata={
+                "agent_name": agent_name,
+                "batch_id": batch_id,
+                "timeout_s": self.timeout_seconds,
+                **(dispatch_info or {}),
+            },
+        ) as span:
+            started = time.monotonic()
+            runtime: Optional[ExecutionAgentRuntime] = None
+            timed_out = False
+            try:
+                logger.info(f"[{agent_name}] Execution started")
+                runtime = ExecutionAgentRuntime(agent_name=agent_name)
+                result = await asyncio.wait_for(
+                    runtime.execute(instructions),
+                    timeout=self.timeout_seconds,
+                )
+                status = "SUCCESS" if result.success else "FAILED"
+                logger.info(f"[{agent_name}] Execution finished: {status}")
+            except asyncio.TimeoutError:
+                timed_out = True
+                logger.error(f"[{agent_name}] Execution timed out after {self.timeout_seconds}s")
+                result = ExecutionResult(
+                    agent_name=agent_name,
+                    success=False,
+                    response=f"Execution timed out after {self.timeout_seconds} seconds",
+                    error="Timeout",
+                )
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.exception(f"[{agent_name}] Execution failed unexpectedly")
+                result = ExecutionResult(
+                    agent_name=agent_name,
+                    success=False,
+                    response=f"Execution failed: {exc}",
+                    error=str(exc),
+                )
+            finally:
+                self._pending.pop(request_id, None)
 
+            span.update(
+                output=content_if_enabled(result.response),
+                metadata={
+                    "llm_calls": runtime.llm_calls if runtime else 0,
+                    "result_id": result.result_id,
+                    "success": result.success,
+                    "timed_out": timed_out,
+                    "run_time_s": round(time.monotonic() - started, 3),
+                    "tools_completed": runtime.tools_completed if runtime else 0,
+                    "tools_executed": result.tools_executed or [],
+                },
+                **error_fields(result.error),
+            )
+
+        # Outside the execution span so delivery is its sibling, not its child.
         await self._complete_execution(batch_id, result, agent_name)
         return result
 
@@ -124,6 +157,7 @@ class ExecutionBatchManager:
         """Record the execution result and dispatch when the batch drains."""
 
         dispatch_payload: Optional[str] = None
+        result_ids: List[str] = []
 
         async with self._batch_lock:
             state = self._batch_state
@@ -137,11 +171,22 @@ class ExecutionBatchManager:
             if state.pending == 0:
                 dispatch_payload = self._format_batch_payload(state.results)
                 agent_names = [entry.agent_name for entry in state.results]
+                result_ids = [entry.result_id for entry in state.results]
                 logger.info(f"Execution batch completed: {', '.join(agent_names)}")
                 self._batch_state = None
 
         if dispatch_payload:
-            await self._dispatch_to_interaction_agent(dispatch_payload)
+            with traced_observation(
+                name="deliver-results",
+                as_type="span",
+                metadata={
+                    "batch_id": batch_id,
+                    "batch_size": len(result_ids),
+                    "result_ids": result_ids,
+                    "times_dispatched": record_dispatch(result_ids),
+                },
+            ):
+                await self._dispatch_to_interaction_agent(dispatch_payload, result_ids)
 
     # Return list of currently pending execution requests for monitoring purposes
     def get_pending_executions(self) -> List[Dict[str, str]]:
@@ -178,7 +223,7 @@ class ExecutionBatchManager:
         return "\n".join(entries)
 
     # Forward combined execution results to interaction agent for user response generation
-    async def _dispatch_to_interaction_agent(self, payload: str) -> None:
+    async def _dispatch_to_interaction_agent(self, payload: str, result_ids: List[str]) -> None:
         """Send the aggregated execution summary to the interaction agent."""
 
         from ..interaction_agent.runtime import InteractionAgentRuntime
@@ -187,7 +232,8 @@ class ExecutionBatchManager:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            asyncio.run(runtime.handle_agent_message(payload))
+            asyncio.run(runtime.handle_agent_message(payload, result_ids=result_ids))
             return
 
-        loop.create_task(runtime.handle_agent_message(payload))
+        # create_task copies the current context, so the run nests under deliver-results.
+        loop.create_task(runtime.handle_agent_message(payload, result_ids=result_ids))

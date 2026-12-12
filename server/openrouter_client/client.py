@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from ..config import get_settings
+from ..observability import content_if_enabled, prompt_version as _prompt_version, traced_observation, usage_from_response
 
 OpenRouterBaseURL = "https://api.meta.ai/v1"
 
@@ -54,8 +55,99 @@ async def request_chat_completion(
     api_key: Optional[str] = None,
     tools: Optional[List[Dict[str, Any]]] = None,
     base_url: str = OpenRouterBaseURL,
+    observation_name: str = "chat-completion",
+    prompt_cache_key: Optional[str] = None,
+    prompt_version: Optional[str] = None,
+    trace_metadata: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Request a chat completion and return the raw JSON payload."""
+    """Request a chat completion and return the raw JSON payload.
+
+    Each call is recorded as a Langfuse ``generation`` (model, token usage incl.
+    cached and reasoning buckets, latency, errors). Prompt and completion text
+    are only sent when ``OPENPOKE_TRACE_CONTENT`` is opted in.
+
+    ``prompt_version`` is the observation ``version`` (filterable in evals and
+    dashboards). It defaults to a hash of ``system``; pass it explicitly when the
+    system prompt embeds per-run data (history, a date, an agent name) so the
+    version stays stable. ``trace_metadata`` is recorded on the generation only;
+    it is never sent to the provider.
+
+    ``prompt_cache_key`` groups requests that share a prompt prefix. The
+    provider only reuses a cached prefix across differing requests when they
+    carry the same key (measured: 0 vs ~7.7k cached tokens on a 7.8k prompt).
+    """
+
+    version = prompt_version or (_prompt_version(system) if system else None)
+    with traced_observation(
+        name=observation_name,
+        as_type="generation",
+        model=model,
+        version=version,
+        input=content_if_enabled(_build_messages(messages, system)),
+        metadata={
+            "message_count": len(messages),
+            "tool_count": len(tools or []),
+            "prompt_cache_key": prompt_cache_key,
+            "prompt_version": version,
+            **(trace_metadata or {}),
+        },
+    ) as generation:
+        response = await _post_chat_completion(
+            model=model,
+            messages=messages,
+            system=system,
+            api_key=api_key,
+            tools=tools,
+            base_url=base_url,
+            prompt_cache_key=prompt_cache_key,
+        )
+        usage = usage_from_response(response)
+        choice = (response.get("choices") or [{}])[0] or {}
+        finish_reason = choice.get("finish_reason")
+        message = choice.get("message") or {}
+        requested = _requested_tool_names(message)
+        call_ids = [str((call or {}).get("id") or "") for call in message.get("tool_calls") or []]
+        decision = {
+            "tool_calls_requested": requested,
+            "tool_call_ids": call_ids,
+            "finish_reason": finish_reason,
+        }
+        generation.update(
+            usage_details=usage,
+            # Which tools the model chose (names + call IDs; arguments and text stay
+            # off the trace unless content capture is opted in).
+            output=content_if_enabled(message) or decision,
+            metadata={
+                **decision,
+                "usage_reported": usage is not None,
+                "response_model": response.get("model"),
+            },
+            level="WARNING" if finish_reason == "length" else None,
+            status_message="completion truncated (finish_reason=length)" if finish_reason == "length" else None,
+        )
+        return response
+
+
+def _requested_tool_names(message: Dict[str, Any]) -> List[str]:
+    names: List[str] = []
+    for call in message.get("tool_calls") or []:
+        name = ((call or {}).get("function") or {}).get("name")
+        if isinstance(name, str) and name:
+            names.append(name)
+    return names
+
+
+async def _post_chat_completion(
+    *,
+    model: str,
+    messages: List[Dict[str, str]],
+    system: Optional[str],
+    api_key: Optional[str],
+    tools: Optional[List[Dict[str, Any]]],
+    base_url: str,
+    prompt_cache_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Send the HTTP request and return the raw JSON payload."""
 
     payload: Dict[str, object] = {
         "model": model,
@@ -64,6 +156,8 @@ async def request_chat_completion(
     }
     if tools:
         payload["tools"] = tools
+    if prompt_cache_key:
+        payload["prompt_cache_key"] = prompt_cache_key
 
     url = f"{base_url.rstrip('/')}/chat/completions"
 
