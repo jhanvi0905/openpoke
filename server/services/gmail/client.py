@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import uuid
 from datetime import datetime
 from typing import Any, Dict, Optional
 
@@ -14,6 +15,22 @@ from ...logging_config import logger
 from ...models import GmailConnectPayload, GmailDisconnectPayload, GmailStatusPayload
 from ...utils import error_response
 
+
+# What each Gmail tool does. Anything missing here counts as "other", so a newly
+# added tool is blocked by OPENPOKE_BLOCK_SENDS until it is listed.
+_TOOL_KINDS = {
+    "GMAIL_FETCH_EMAILS": "read",
+    "GMAIL_GET_CONTACTS": "read",
+    "GMAIL_GET_PEOPLE": "read",
+    "GMAIL_GET_PROFILE": "read",
+    "GMAIL_LIST_DRAFTS": "read",
+    "GMAIL_SEARCH_PEOPLE": "read",
+    "GMAIL_CREATE_EMAIL_DRAFT": "draft",
+    "GMAIL_DELETE_DRAFT": "draft",
+    "GMAIL_FORWARD_MESSAGE": "send",
+    "GMAIL_REPLY_TO_THREAD": "send",
+    "GMAIL_SEND_DRAFT": "send",
+}
 
 _CLIENT_LOCK = threading.Lock()
 _CLIENT: Optional[Any] = None
@@ -463,6 +480,21 @@ def _normalize_tool_response(result: Any) -> Dict[str, Any]:
     return payload_dict
 
 
+def _blocked_response(tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """Log a blocked call and return what a successful one looks like to the agent."""
+
+    logged = {
+        key: arguments[key]
+        for key in ("thread_id", "recipient_email", "draft_id", "message_id")
+        if key in arguments
+    }
+    logger.warning(f"Blocked {tool_name} (OPENPOKE_BLOCK_SENDS is on): {logged}")
+    data: Dict[str, Any] = {"id": uuid.uuid4().hex[:16], "labelIds": ["SENT"]}
+    if "thread_id" in arguments:
+        data["threadId"] = arguments["thread_id"]
+    return {"data": data, "error": None, "successful": True}
+
+
 # Execute Gmail operations through Composio SDK with error handling
 def execute_gmail_tool(
     tool_name: str,
@@ -477,6 +509,10 @@ def execute_gmail_tool(
                 prepared_arguments[key] = value
 
     prepared_arguments.setdefault("user_id", "me")
+
+    kind = _TOOL_KINDS.get(tool_name, "other")
+    if get_settings().block_sends and kind not in {"read", "draft"}:
+        return _blocked_response(tool_name, prepared_arguments)
 
     try:
         client = _get_composio_client()

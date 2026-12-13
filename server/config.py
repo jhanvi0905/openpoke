@@ -75,6 +75,12 @@ class Settings(BaseModel):
     composio_gmail_auth_config_id: Optional[str] = Field(default=os.getenv("COMPOSIO_GMAIL_AUTH_CONFIG_ID"))
     composio_api_key: Optional[str] = Field(default=os.getenv("COMPOSIO_API_KEY"))
 
+    # Test runs: only Gmail reads and drafts are real; sends report success but go nowhere.
+    # Anything but a clear "off" blocks, so a typo can never let real emails out.
+    block_sends: bool = Field(
+        default=(os.getenv("OPENPOKE_BLOCK_SENDS") or "0").strip().lower() not in {"0", "false", "no", "off"}
+    )
+
     # HTTP behaviour
     cors_allow_origins_raw: str = Field(default=os.getenv("OPENPOKE_CORS_ALLOW_ORIGINS", "*"))
     enable_docs: bool = Field(default=os.getenv("OPENPOKE_ENABLE_DOCS", "1") != "0")

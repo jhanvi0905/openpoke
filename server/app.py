@@ -70,6 +70,8 @@ app.include_router(api_router)
 # Initialize background services (trigger scheduler and email watcher) when the app starts
 async def _start_trigger_scheduler() -> None:
     get_langfuse()  # initialise once; logs a single warning if keys are missing
+    if _settings.block_sends:
+        logger.warning("OPENPOKE_BLOCK_SENDS is on: emails are reported as sent but never leave the app")
     scheduler = get_trigger_scheduler()
     await scheduler.start()
     watcher = get_important_email_watcher()
