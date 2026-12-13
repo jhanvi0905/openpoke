@@ -37,6 +37,9 @@ def exporter(tmp_path, monkeypatch):
         base_url="http://127.0.0.1:9",
         span_exporter=span_exporter,
     )
+    # Scores go out over HTTP, not through the exporter, so keep them here instead.
+    client.scores = []
+    monkeypatch.setattr(client, "create_score", lambda **score: client.scores.append(score))
     observability.set_langfuse_client(client)
 
     # Keep every store out of the real server/data directory.
@@ -989,3 +992,189 @@ def test_background_traces_carry_the_variant(exporter):
     attributes = span_exporter.get_finished_spans()[0].attributes
     assert set(attributes["langfuse.trace.tags"]) == {"trigger", "variant:baseline"}
     assert json.loads(attributes["langfuse.trace.metadata.trigger_id"]) == "1"
+
+
+def _run_turn_with_execution(monkeypatch, execution_llm, timeout: float = 5) -> None:
+    """A user turn whose interaction agent dispatches once; ``execution_llm`` plays the agent it starts."""
+
+    from server.agents.interaction_agent import tools as interaction_tools
+    from server.agents.interaction_agent.runtime import InteractionAgentRuntime
+
+    async def llm(*, messages, tools, **_: Any):
+        if "send_message_to_agent" in {t["function"]["name"] for t in tools or []}:
+            return await _fake_llm(messages=messages, tools=tools)
+        return await execution_llm()
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    monkeypatch.setattr(interaction_tools._EXECUTION_BATCH_MANAGER, "timeout_seconds", timeout)
+
+    async def scenario():
+        await InteractionAgentRuntime().execute("reply to the invoice")
+        await _drain()
+
+    asyncio.run(scenario())
+
+
+async def _finishes():
+    return _final("done")
+
+
+async def _crashes():
+    raise RuntimeError("boom")
+
+
+async def _hangs():
+    await asyncio.sleep(5)
+
+
+@pytest.mark.parametrize(
+    "execution_llm, timeout, outcome",
+    [(_finishes, 5, "completed"), (_crashes, 5, "failed"), (_hangs, 0.1, "timed_out")],
+)
+def test_turn_outcome_is_scored_on_the_trace(exporter, monkeypatch, execution_llm, timeout, outcome):
+    """The root closes before the agent it started, so only a score can show how the turn ended."""
+
+    span_exporter, client = exporter
+    _run_turn_with_execution(monkeypatch, execution_llm, timeout)
+    client.flush()
+    root = next(s for s in span_exporter.get_finished_spans() if s.parent is None)
+    assert [(s["name"], s["value"], s["trace_id"]) for s in client.scores] == [
+        ("turn_outcome", outcome, format(root.context.trace_id, "032x"))]
+
+
+def test_retry_that_succeeds_is_scored_once_as_completed(exporter, monkeypatch):
+    span_exporter, client = exporter
+    from server.agents.interaction_agent.runtime import InteractionAgentRuntime
+
+    execution_calls = []
+
+    async def llm(*, messages, tools, **_: Any):
+        if "send_message_to_agent" not in {t["function"]["name"] for t in tools or []}:
+            execution_calls.append(1)
+            return await (_crashes() if len(execution_calls) == 1 else _finishes())
+        retry = "[FAILED]" in messages[0]["content"].split("<new_agent_message>")[-1]
+        if messages[-1]["role"] != "tool" and ("<new_user_message>" in messages[0]["content"] or retry):
+            return _tool_call("send_message_to_agent", {"agent_name": "Invoice Email", "instructions": "reply"})
+        return _final("ok")
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+
+    async def scenario():
+        await InteractionAgentRuntime().execute("reply to the invoice")
+        await _drain()
+
+    asyncio.run(scenario())
+    assert len(execution_calls) == 2
+    assert [s["value"] for s in client.scores] == ["completed"]
+
+
+@pytest.mark.parametrize("reply, outcome", [(_finishes, "completed"), (_crashes, "failed")])
+def test_turn_without_an_agent_is_scored(exporter, monkeypatch, reply, outcome):
+    _, client = exporter
+
+    async def llm(**_: Any):
+        return await reply()
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    _run_user_turn()
+    assert [s["value"] for s in client.scores] == [outcome]
+
+
+@pytest.mark.parametrize("error", [SECRET, None])
+def test_failed_gmail_search_is_not_traced_as_success(exporter, composio, monkeypatch, error):
+    """Gmail reports a failure in the response, sometimes without an error text."""
+
+    span_exporter, client = exporter
+    from server.agents.execution_agent.tasks.search_email import tool as search_tool
+
+    composio.result = {"data": {}, "error": error, "successful": False}
+    monkeypatch.setattr(search_tool._LOG_STORE, "record_action", lambda *a, **k: None)
+
+    async def search():
+        with client.start_as_current_observation(name="parent"):
+            return await search_tool._perform_search(
+                arguments={"query": "x"}, queries=[], emails={}, composio_user_id="u")
+
+    result = asyncio.run(search())
+    client.flush()
+    spans = _by_name(span_exporter.get_finished_spans())
+    for name in ("fetch-emails", "tool.GMAIL_FETCH_EMAILS"):
+        assert spans[name][0].attributes.get("langfuse.observation.level") == "WARNING", name
+    assert _meta(spans["fetch-emails"][0], "status") == "returned_error"
+    assert _meta(spans["fetch-emails"][0], "success") is False
+    assert "991823" not in _all_exported(span_exporter)
+    assert (result.status, result.result_count) == ("success", 0)  # what the agent sees is unchanged
+
+
+def test_unsuccessful_send_is_not_traced_as_sent(exporter, monkeypatch):
+    span_exporter, client = exporter
+    _run_gmail_tool(
+        monkeypatch, "gmail_execute_draft", {"draft_id": "r-1"},
+        lambda **_: {"data": {}, "error": None, "successful": False})
+    client.flush()
+    span = _by_name(span_exporter.get_finished_spans())["gmail_execute_draft"][0]
+    assert _meta(span, "status") == "returned_error"
+    assert _meta(span, "draft_action") is None
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"error": {"message": SECRET, "code": 502}},
+        {"choices": [{"error": {"message": SECRET}, "finish_reason": "error", "message": {"content": ""}}]},
+        {"choices": []},
+    ],
+)
+def test_error_inside_an_ok_llm_response_is_an_error(exporter, monkeypatch, response):
+    span_exporter, client = exporter
+
+    async def llm(**_: Any):
+        return response
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    returned = asyncio.run(llm_client.request_chat_completion(model="m", messages=[]))
+    client.flush()
+    generation = span_exporter.get_finished_spans()[0]
+    assert generation.attributes.get("langfuse.observation.level") == "ERROR"
+    assert "991823" not in _all_exported(span_exporter)
+    assert returned is response  # callers still get it and react as before
+
+
+def test_malformed_tool_arguments_are_a_warning(exporter, monkeypatch):
+    """The tool still runs with empty arguments, as before; the trace now says so."""
+
+    span_exporter, client = exporter
+    from server.agents.execution_agent import runtime as exec_runtime
+
+    broken = _tool_call("gmail_list_drafts", {})
+    broken["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = '{"max_results": '
+    responses = [broken, _final("done")]
+    received = []
+
+    async def llm(**_: Any):
+        return responses.pop(0)
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    monkeypatch.setattr(
+        exec_runtime, "get_tool_registry", lambda agent_name: {"gmail_list_drafts": lambda **kw: received.append(kw)})
+    asyncio.run(exec_runtime.ExecutionAgentRuntime("A").execute("list drafts"))
+    client.flush()
+    span = _by_name(span_exporter.get_finished_spans())["gmail_list_drafts"][0]
+    assert received == [{}]
+    assert span.attributes.get("langfuse.observation.level") == "WARNING"
+    assert _meta(span, "arguments_malformed") is True
+
+
+def test_run_labels_reach_every_span(exporter, monkeypatch):
+    span_exporter, client = exporter
+    from server.agents.interaction_agent.agent import PROMPT_VERSION
+
+    monkeypatch.setattr(get_settings(), "repeat", "2", raising=False)
+    monkeypatch.setattr(get_settings(), "seed", "seed-v2", raising=False)
+    monkeypatch.setattr(get_settings(), "interaction_agent_model", "model-x")
+    _run_turn_with_execution(monkeypatch, _finishes)
+    client.flush()
+    for span in span_exporter.get_finished_spans():
+        assert {"repeat:2", "seed:seed-v2"} <= set(span.attributes["langfuse.trace.tags"]), span.name
+        assert json.loads(span.attributes["langfuse.trace.metadata.model"]) == "model-x"
+        assert json.loads(span.attributes["langfuse.trace.metadata.prompt_hash"]) == PROMPT_VERSION

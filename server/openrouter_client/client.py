@@ -9,6 +9,7 @@ from ..config import get_settings
 from ..observability import (
     content_if_enabled,
     cost_from_response,
+    error_fields,
     prompt_version as _prompt_version,
     traced_observation,
     usage_from_response,
@@ -119,6 +120,12 @@ async def request_chat_completion(
             "tool_call_ids": call_ids,
             "finish_reason": finish_reason,
         }
+        # Providers can answer HTTP 200 with an error, or with no message at all.
+        provider_error = response.get("error") or choice.get("error")
+        if provider_error:
+            failure = f"LLM response contained an error: {provider_error}"
+        else:
+            failure = None if message else "LLM response did not include an assistant message"
         generation.update(
             model=response.get("model"),
             usage_details=usage,
@@ -133,6 +140,7 @@ async def request_chat_completion(
             level="WARNING" if finish_reason == "length" else None,
             status_message="completion truncated (finish_reason=length)" if finish_reason == "length" else None,
         )
+        generation.update(**error_fields(failure))
         return response
 
 

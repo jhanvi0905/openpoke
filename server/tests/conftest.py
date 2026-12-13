@@ -15,6 +15,7 @@ from pathlib import Path
 os.environ["OPENPOKE_DATA_DIR"] = tempfile.mkdtemp(prefix="openpoke-tests-")
 for _name in (
     "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "OPENPOKE_TRACE_CONTENT", "OPENPOKE_VARIANT",
+    "OPENPOKE_REPEAT", "OPENPOKE_SEED",
     "OPENPOKE_BLOCK_SENDS", "OPENROUTER_BASE_URL", "OPENPOKE_INTERACTION_MODEL", "OPENPOKE_EXECUTION_MODEL",
 ):
     os.environ[_name] = ""

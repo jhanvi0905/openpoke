@@ -167,6 +167,7 @@ class ExecutionBatchManager:
 
         dispatch_payload: Optional[str] = None
         result_ids: List[str] = []
+        outcome = "completed"
 
         async with self._batch_lock:
             state = self._batch_state
@@ -181,6 +182,10 @@ class ExecutionBatchManager:
                 dispatch_payload = self._format_batch_payload(state.results)
                 agent_names = [entry.agent_name for entry in state.results]
                 result_ids = [entry.result_id for entry in state.results]
+                if any(entry.error == "Timeout" for entry in state.results):
+                    outcome = "timed_out"
+                elif not all(entry.success for entry in state.results):
+                    outcome = "failed"
                 logger.info(f"Execution batch completed: {', '.join(agent_names)}")
                 self._batch_state = None
 
@@ -195,7 +200,7 @@ class ExecutionBatchManager:
                     "times_dispatched": record_dispatch(result_ids),
                 },
             ):
-                await self._dispatch_to_interaction_agent(dispatch_payload, result_ids)
+                await self._dispatch_to_interaction_agent(dispatch_payload, result_ids, outcome)
 
     # Return list of currently pending execution requests for monitoring purposes
     def get_pending_executions(self) -> List[Dict[str, str]]:
@@ -232,7 +237,7 @@ class ExecutionBatchManager:
         return "\n".join(entries)
 
     # Forward combined execution results to interaction agent for user response generation
-    async def _dispatch_to_interaction_agent(self, payload: str, result_ids: List[str]) -> None:
+    async def _dispatch_to_interaction_agent(self, payload: str, result_ids: List[str], outcome: str) -> None:
         """Send the aggregated execution summary to the interaction agent."""
 
         from ..interaction_agent.runtime import InteractionAgentRuntime
@@ -241,8 +246,8 @@ class ExecutionBatchManager:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            asyncio.run(runtime.handle_agent_message(payload, result_ids=result_ids))
+            asyncio.run(runtime.handle_agent_message(payload, result_ids=result_ids, outcome=outcome))
             return
 
         # create_task copies the current context, so the run nests under deliver-results.
-        loop.create_task(runtime.handle_agent_message(payload, result_ids=result_ids))
+        loop.create_task(runtime.handle_agent_message(payload, result_ids=result_ids, outcome=outcome))

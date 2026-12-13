@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from ...config import Settings, get_settings
 from ...logging_config import logger
 from ...models import GmailConnectPayload, GmailDisconnectPayload, GmailStatusPayload
-from ...observability import error_fields, has_active_trace, traced_observation
+from ...observability import error_fields, has_active_trace, returned_error, traced_observation
 from ...trace_ids import draft_ids_in, hash_message_id, participants_in, thread_ids_in
 from ...utils import error_response
 
@@ -530,7 +530,7 @@ def execute_gmail_tool(
                 "draft_id": next(iter(draft_ids_in(touched)), None),
                 "message_id": hash_message_id(prepared_arguments.get("message_id")),  # forwards only
             },
-            **error_fields(result.get("error"), level="WARNING"),
+            **error_fields(returned_error(result), level="WARNING"),
         )
         return result
 

@@ -50,7 +50,8 @@ _SAFE_ERROR_RE = re.compile(
     r"|unsupported argument type|Failed to parse tool arguments|Tool arguments must be an object"
     r"|(query|message_ids) parameter is required|message_ids must be provided as a list"
     r"|search_query must not be empty|trigger_id must be an integer|No event loop available"
-    r"|Failed to execute|Email search failed|Tool failed)"
+    r"|Failed to execute|Email search failed|Tool failed"
+    r"|LLM response contained an error|Tool reported no success)"
 )
 
 
@@ -69,6 +70,9 @@ class _NoopLangfuse:
         yield _NoopObservation()
 
     def update_current_span(self, **_: Any) -> None:
+        return None
+
+    def score_current_trace(self, **_: Any) -> None:
         return None
 
     def flush(self) -> None:
@@ -187,6 +191,17 @@ def error_fields(error: Any, level: str = "ERROR") -> Dict[str, str]:
     return {"level": level, "status_message": label}
 
 
+def returned_error(result: Any) -> Any:
+    """The failure a tool reported in its result instead of raising, if any.
+
+    Gmail can answer ``successful: False`` without an error text.
+    """
+
+    if not isinstance(result, dict):
+        return None
+    return result.get("error") or ("Tool reported no success" if result.get("successful") is False else None)
+
+
 @contextmanager
 def traced_observation(name: str, as_type: str = "span", **kwargs: Any) -> Iterator[Any]:
     """Open a Langfuse observation that records failures without leaking their text.
@@ -209,8 +224,12 @@ def traced_observation(name: str, as_type: str = "span", **kwargs: Any) -> Itera
 def trace_labels(*tags: str, **metadata: str) -> Dict[str, Any]:
     """Tags and metadata for every span of a trace, always including the variant."""
 
-    variant = get_settings().variant
-    return {"tags": [*tags, f"variant:{variant}"], "metadata": {**metadata, "variant": variant}}
+    settings = get_settings()
+    run = [f"{key}:{value}" for key, value in (("repeat", settings.repeat), ("seed", settings.seed)) if value]
+    return {
+        "tags": [*tags, f"variant:{settings.variant}", *run],
+        "metadata": {**metadata, "variant": settings.variant},
+    }
 
 
 @contextmanager
@@ -416,6 +435,7 @@ __all__ = [
     "prompt_version",
     "record_dispatch",
     "resolve_release",
+    "returned_error",
     "rotate_session_id",
     "set_langfuse_client",
     "trace_labels",

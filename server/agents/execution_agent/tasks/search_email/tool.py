@@ -12,6 +12,7 @@ from server.observability import (
     error_fields,
     estimate_tokens,
     payload_sizes,
+    returned_error,
     traced_observation,
 )
 from server.openrouter_client import request_chat_completion
@@ -393,17 +394,19 @@ async def _perform_search(
         )
         parsed_emails = [_processed_to_schema(email) for email in processed_emails]
         email_fields = [email.model_dump() for email in parsed_emails]
+        gmail_error = returned_error(raw_result)
         observation.update(
             output=content_if_enabled([email.id for email in parsed_emails]),
             metadata={
-                "status": "success",
-                "success": True,
+                "status": "returned_error" if gmail_error else "success",
+                "success": not gmail_error,
                 "result_count": len(parsed_emails),
                 "has_next_page": bool(next_page_token),
                 "thread_ids": thread_ids_in(email_fields),
                 "participants": participants_in(email_fields),
                 **payload_sizes(arguments, email_fields),
             },
+            **error_fields(gmail_error, level="WARNING"),
         )
 
     queries.append(query)

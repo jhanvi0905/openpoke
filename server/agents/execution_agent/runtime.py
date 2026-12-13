@@ -17,6 +17,7 @@ from ...observability import (
     estimate_tokens,
     get_langfuse,
     payload_sizes,
+    returned_error,
     traced_observation,
 )
 from ...trace_ids import draft_ids_in, participants_in, thread_ids_in, trigger_ids_in
@@ -139,7 +140,9 @@ class ExecutionAgentRuntime:
                     tools_executed.append(tool_name)
                     logger.info(f"[{self.agent.name}] Executing tool: {tool_name}")
 
-                    success, result = await self._execute_tool(tool_name, tool_args, call_id)
+                    success, result = await self._execute_tool(
+                        tool_name, tool_args, call_id, malformed=tool_call["malformed"]
+                    )
                     self.tools_completed += 1
 
                     if success:
@@ -219,18 +222,21 @@ class ExecutionAgentRuntime:
             function = tool.get("function", {})
             name = function.get("name", "")
             args = function.get("arguments", "")
+            malformed = False
 
             if isinstance(args, str):
                 try:
                     args = json.loads(args) if args else {}
                 except json.JSONDecodeError:
                     args = {}
+                    malformed = True  # only traced; the tool still runs
 
             if name:
                 tool_calls.append({
                     "id": tool.get("id"),
                     "name": name,
                     "arguments": args,
+                    "malformed": malformed,
                 })
 
         return tool_calls
@@ -271,7 +277,7 @@ class ExecutionAgentRuntime:
 
     # Execute tool function from registry with error handling and async support
     async def _execute_tool(
-        self, tool_name: str, arguments: Dict, call_id: Optional[str] = None
+        self, tool_name: str, arguments: Dict, call_id: Optional[str] = None, malformed: bool = False
     ) -> Tuple[bool, Any]:
         """Execute a tool inside its own Langfuse observation. Returns (success, result)."""
         with traced_observation(
@@ -281,8 +287,8 @@ class ExecutionAgentRuntime:
         ) as observation:
             success, result = await self._run_tool(tool_name, arguments)
 
-            # Some tools report failures as {"error": ...} instead of raising.
-            error = result.get("error") if isinstance(result, dict) else None
+            # Some tools report failures in their result instead of raising.
+            error = returned_error(result)
             if not success:
                 status = "failed"
                 error = error or "Tool failed"
@@ -306,6 +312,9 @@ class ExecutionAgentRuntime:
                 metadata["result_count"] = len(result)
             if status == "success" and tool_name in _DRAFT_ACTIONS:
                 metadata["draft_action"] = _DRAFT_ACTIONS[tool_name]
+            if malformed:
+                metadata["arguments_malformed"] = True
+                error = error or "Failed to parse tool arguments"
             observation.update(
                 output=content_if_enabled(result),
                 metadata=metadata,

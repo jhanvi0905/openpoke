@@ -91,6 +91,9 @@ class Settings(BaseModel):
 
     # Version of the code or prompts under test; labels every trace
     variant: str = Field(default=os.getenv("OPENPOKE_VARIANT") or "baseline")
+    # Which repeat of a test run this is, and the test data it used; tagged on every trace when set
+    repeat: Optional[str] = Field(default=os.getenv("OPENPOKE_REPEAT") or None)
+    seed: Optional[str] = Field(default=os.getenv("OPENPOKE_SEED") or None)
 
     # Summarisation controls
     conversation_summary_threshold: int = Field(default=100)
