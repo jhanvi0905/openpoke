@@ -27,6 +27,7 @@ from ...observability import (
     has_active_trace,
     new_trace,
     payload_sizes,
+    trace_labels,
     traced_observation,
 )
 from ...services.execution import get_agent_roster
@@ -64,6 +65,8 @@ class _LoopSummary:
     llm_calls: int = 0
     drafts_shown: int = 0
     plain_replies: int = 0
+    roster_rendered: int = 0
+    roster_chars: int = 0
 
 
 class InteractionAgentRuntime:
@@ -87,18 +90,20 @@ class InteractionAgentRuntime:
             )
 
     # Main entry point for processing user messages through the LLM interaction loop
-    async def execute(self, user_message: str) -> InteractionResult:
+    async def execute(self, user_message: str, *, step_id: Optional[str] = None) -> InteractionResult:
         """Handle a user-authored message (starts a new trace).
 
         When called inside an existing trace (e.g. a Langfuse dataset experiment
         task), the caller owns the trace name and session, so we only add the
-        tag; otherwise experiment runs would be filed under the live conversation.
+        tags; otherwise experiment runs would be filed under the live conversation.
+        ``step_id`` labels every span of the turn, so a test script can find its steps.
         """
 
+        labels = {"step_id": step_id} if step_id else {}
         if has_active_trace():
-            with propagate_attributes(tags=["user-turn"]):
+            with propagate_attributes(**trace_labels("user-turn", **labels)):
                 return await self._run_traced(user_message, message_type="user")
-        with new_trace("user-turn", "user-turn"):
+        with new_trace("user-turn", "user-turn", metadata=labels):
             return await self._run_traced(user_message, message_type="user")
 
     # Handle incoming messages from execution agents and generate appropriate responses
@@ -136,7 +141,7 @@ class InteractionAgentRuntime:
         is_user = message_type == "user"
 
         with traced_observation(
-            name="interaction-agent",
+            name="interaction.turn",
             as_type="agent",
             # Only the user's own turn carries text. Agent results, and the replies
             # written from them, can quote emails, so they need the opt-in.
@@ -147,7 +152,7 @@ class InteractionAgentRuntime:
             roster_names = get_agent_roster().get_agents()
             span.update(
                 metadata={
-                    "turn_kind": "user-turn" if is_user else "agent-result",
+                    "trigger": message_type,
                     "roster_size": len(roster_names),
                     "roster_names_shown": roster_names,
                     "roster_tokens_est": estimate_tokens(roster_text),
@@ -162,12 +167,12 @@ class InteractionAgentRuntime:
             )
 
             # Filled in as the run progresses, so a failed run keeps its metrics.
-            summary = _LoopSummary()
+            summary = _LoopSummary(roster_rendered=len(roster_names), roster_chars=len(roster_text))
             result, prompt_tokens_est = await self._process(
                 text, system_prompt, message_type, roster_text, summary
             )
 
-            reply = result.response
+            reply = "\n\n".join(summary.user_messages) or result.response
             if not reply and summary.drafts_shown:
                 reply = "(email draft shown to the user)"
             span.update(
@@ -281,7 +286,7 @@ class InteractionAgentRuntime:
                     if isinstance(agent_name, str) and agent_name:
                         summary.execution_agents.add(agent_name)
 
-                result = self._execute_tool(tool_call)
+                result = self._execute_tool(tool_call, summary)
 
                 if result.user_message:
                     summary.user_messages.append(result.user_message)
@@ -328,7 +333,7 @@ class InteractionAgentRuntime:
             system=system_prompt,
             api_key=self.api_key,
             tools=self.tool_schemas,
-            observation_name="decide-next-action",
+            observation_name="llm.interaction",
             # Same key for every run in a conversation, so runs reuse the cached history prefix.
             prompt_cache_key=f"interaction-{get_session_id()}",
         )
@@ -399,25 +404,29 @@ class InteractionAgentRuntime:
         return {}, f"unsupported argument type: {type(raw_arguments).__name__}"
 
     # Execute tool calls inside a Langfuse `tool` observation
-    def _execute_tool(self, tool_call: _ToolCall) -> ToolResult:
+    def _execute_tool(self, tool_call: _ToolCall, summary: _LoopSummary) -> ToolResult:
         """Run a tool and trace it.
 
-        A successful ``send_message_to_agent`` already appears as the
-        ``execution-agent`` observation, so only its failures are traced here.
+        ``send_message_to_agent`` is the routing decision: the agent it starts
+        inherits this context, so its ``execution.run`` nests under this span.
         """
 
-        dispatched: Optional[ToolResult] = None
+        routing: Dict[str, Any] = {}
         if tool_call.name == "send_message_to_agent":
-            dispatched = self._run_tool(tool_call)
-            if dispatched.success:
-                return dispatched
+            routing = {
+                "requested_name": tool_call.arguments.get("agent_name"),
+                "roster_rendered": summary.roster_rendered,
+                "roster_chars": summary.roster_chars,
+                "dispatch_index_in_turn": summary.tool_names.count(tool_call.name),  # rejected ones count too
+                "rejected_by_cap": False,  # nothing limits the roster yet
+            }
 
         with traced_observation(
-            name=tool_call.name,
+            name=f"route.{tool_call.name}" if routing else tool_call.name,
             as_type="tool",
             input=content_if_enabled(tool_call.arguments),
         ) as observation:
-            result = dispatched or self._run_tool(tool_call)
+            result = self._run_tool(tool_call)
             error = None
             if not result.success:
                 payload = result.payload
@@ -430,6 +439,8 @@ class InteractionAgentRuntime:
                     "tool_call_id": tool_call.identifier,
                     "participants": participants_in(tool_call.arguments),
                     **payload_sizes(tool_call.arguments, result.payload),
+                    **routing,
+                    **(result.trace_info or {}),
                 },
                 **error_fields(error),
             )

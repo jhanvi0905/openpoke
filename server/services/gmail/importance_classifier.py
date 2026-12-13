@@ -98,7 +98,7 @@ async def classify_email_importance(email: ProcessedEmail) -> Optional[str]:
             system=_SYSTEM_PROMPT,
             api_key=api_key,
             tools=[_TOOL_SCHEMA],
-            observation_name="classify-email-importance",
+            observation_name="llm.classifier",
             prompt_cache_key="email-classifier",
         )
     except OpenRouterError as exc:

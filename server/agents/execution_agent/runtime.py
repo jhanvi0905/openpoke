@@ -81,7 +81,8 @@ class ExecutionAgentRuntime:
             get_langfuse().update_current_span(
                 version=PROMPT_VERSION,
                 metadata={
-                    "log_tokens_loaded_est": estimate_tokens(system_prompt) - estimate_tokens(base_prompt),
+                    # Includes the current request, which is logged before the run starts.
+                    "history_chars": len(system_prompt) - len(base_prompt),
                     "system_prompt_tokens_est": estimate_tokens(system_prompt),
                     "prompt_version": PROMPT_VERSION,
                 },
@@ -202,7 +203,7 @@ class ExecutionAgentRuntime:
             system=system_prompt,
             api_key=self.api_key,
             tools=tools_to_send,
-            observation_name="plan-next-step",
+            observation_name="llm.execution",
             # Each agent's system prompt embeds its own history, so key per agent.
             prompt_cache_key=f"execution-{self.agent.name}",
             # The system prompt embeds this agent's name and history; version the template.

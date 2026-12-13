@@ -206,12 +206,19 @@ def traced_observation(name: str, as_type: str = "span", **kwargs: Any) -> Itera
         raise failure
 
 
+def trace_labels(*tags: str, **metadata: str) -> Dict[str, Any]:
+    """Tags and metadata for every span of a trace, always including the variant."""
+
+    variant = get_settings().variant
+    return {"tags": [*tags, f"variant:{variant}"], "metadata": {**metadata, "variant": variant}}
+
+
 @contextmanager
 def new_trace(name: str, *tags: str, metadata: Optional[Dict[str, str]] = None) -> Iterator[None]:
     """Start a separate, named trace in the current conversation's session."""
 
     with detached_trace_context(), propagate_attributes(
-        session_id=get_session_id(), trace_name=name, tags=list(tags), metadata=metadata
+        session_id=get_session_id(), trace_name=name, **trace_labels(*tags, **(metadata or {}))
     ):
         yield
 
@@ -370,10 +377,19 @@ def usage_from_response(response: Dict[str, Any]) -> Optional[Dict[str, int]]:
                 if count <= 0:
                     continue
                 name = key if key.endswith("_tokens") else f"{key}_tokens"
-                details[f"{bucket}_{name}"] = count
+                # Cached input goes under the name Langfuse's own price lists use.
+                details["cache_read_input_tokens" if key == "cached_tokens" else f"{bucket}_{name}"] = count
                 remaining -= count
         details[bucket] = max(remaining, 0)
     return details
+
+
+def cost_from_response(response: Dict[str, Any]) -> Optional[Dict[str, float]]:
+    """The provider's own cost in USD, if it reports one (OpenRouter does)."""
+
+    usage = response.get("usage") if isinstance(response, dict) else None
+    cost = usage.get("cost") if isinstance(usage, dict) else None
+    return {"total": float(cost)} if isinstance(cost, (int, float)) else None
 
 
 def _as_int(value: Any) -> int:
@@ -386,6 +402,7 @@ def _as_int(value: Any) -> int:
 __all__ = [
     "capture_content",
     "content_if_enabled",
+    "cost_from_response",
     "detached_trace_context",
     "dispatch_counts",
     "error_fields",
@@ -401,6 +418,7 @@ __all__ = [
     "resolve_release",
     "rotate_session_id",
     "set_langfuse_client",
+    "trace_labels",
     "traced_observation",
     "usage_from_response",
 ]

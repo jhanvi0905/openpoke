@@ -89,6 +89,9 @@ class Settings(BaseModel):
     # Tracing: also send prompts, replies and tool payloads (ignored in production)
     trace_content: bool = Field(default=_env_flag("OPENPOKE_TRACE_CONTENT"))
 
+    # Version of the code or prompts under test; labels every trace
+    variant: str = Field(default=os.getenv("OPENPOKE_VARIANT") or "baseline")
+
     # Summarisation controls
     conversation_summary_threshold: int = Field(default=100)
     conversation_summary_tail_size: int = Field(default=10)

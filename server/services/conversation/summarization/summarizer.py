@@ -37,7 +37,7 @@ async def _call_openrouter(prompt: SummaryPrompt, model: str, api_key: Optional[
                 messages=prompt.messages,
                 system=prompt.system_prompt,
                 api_key=api_key,
-                observation_name="summarize-conversation",
+                observation_name="llm.summarizer",
                 prompt_cache_key="summarizer",
             )
             choices = response.get("choices") or []

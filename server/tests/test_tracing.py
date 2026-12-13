@@ -152,7 +152,7 @@ def test_full_turn_records_promised_attributes(exporter, monkeypatch):
     spans = _by_name(span_exporter.get_finished_spans())
 
     # Interaction span (user turn)
-    user_turn = next(s for s in spans["interaction-agent"] if _meta(s, "turn_kind") == "user-turn")
+    user_turn = next(s for s in spans["interaction.turn"] if _meta(s, "trigger") == "user")
     assert _meta(user_turn, "roster_size") == 1
     assert _meta(user_turn, "roster_names_shown") == ["invoice email!"]
     assert _meta(user_turn, "roster_tokens_est") > 0
@@ -161,8 +161,7 @@ def test_full_turn_records_promised_attributes(exporter, monkeypatch):
     assert user_turn.attributes.get("langfuse.version") == _meta(user_turn, "prompt_version")
     assert _meta(user_turn, "flag_possible_duplicate") is True
     dispatch = _meta(user_turn, "dispatches")[0]
-    assert dispatch["chosen_name"] == "Invoice Email"
-    assert dispatch["created"] is True
+    assert dispatch["requested_name"] == "Invoice Email"
     assert dispatch["similar_existing_name"] == "invoice email!"
     thread_hash = trace_ids.hash_thread_id(THREAD_ID)
     assert dispatch["ids_passed"] == {
@@ -173,7 +172,7 @@ def test_full_turn_records_promised_attributes(exporter, monkeypatch):
     assert user_turn.attributes.get("session.id")
 
     # Generation spans carry model + usage
-    generation = spans["decide-next-action"][0]
+    generation = spans["llm.interaction"][0]
     assert generation.attributes.get("langfuse.observation.type") == "generation"
     assert json.loads(generation.attributes["langfuse.observation.output"])["tool_calls_requested"] == [
         "send_message_to_agent"
@@ -186,18 +185,34 @@ def test_full_turn_records_promised_attributes(exporter, monkeypatch):
     assert "langfuse.observation.input" not in generation.attributes
     assert _meta(user_turn, "llm_calls") == 2
 
+    # Routing span: the decision, with the agent's run nested under it
+    route = spans["route.send_message_to_agent"][0]
+    assert route.parent.span_id == user_turn.context.span_id
+    assert _meta(route, "requested_name") == _meta(route, "resolved_agent") == "Invoice Email"
+    assert _meta(route, "decision") == "create"
+    assert _meta(route, "roster_size") == _meta(route, "roster_rendered") == 1
+    assert _meta(route, "roster_chars") == len('<agent name="invoice email!" />')
+    assert _meta(route, "dispatch_index_in_turn") == 1
+    assert _meta(route, "rejected_by_cap") is False
+    assert _meta(route, "similar_existing_name") == "invoice email!"
+
     # Execution span
-    execution = spans["execution-agent"][0]
-    assert execution.parent.span_id == user_turn.context.span_id
+    execution = spans["execution.run"][0]
+    assert execution.parent.span_id == route.context.span_id
     assert _meta(execution, "tool_call_id") == "call_send_message_to_agent"
     assert _meta(execution, "timeout_s") == 90
     assert _meta(execution, "timed_out") is False
     assert _meta(execution, "run_time_s") >= 0
-    assert _meta(execution, "log_tokens_loaded_est") >= 0
+    assert _meta(execution, "agent_slug") == "invoice-email"
+    assert _meta(execution, "is_new_agent") is True
+    assert _meta(execution, "prior_requests") == 0
+    assert _meta(execution, "history_chars") > 0  # the history already holds this request
+    assert _meta(execution, "queue_wait_ms") >= 0
+    assert _meta(execution, "success") is True
     assert _meta(execution, "result_id")
-    assert _meta(execution, "llm_calls") == 2
+    assert _meta(execution, "iterations") == 2
     assert "langfuse.observation.input" not in execution.attributes
-    plan = spans["plan-next-step"][0]
+    plan = spans["llm.execution"][0]
     assert plan.attributes.get("langfuse.version") == execution.attributes.get("langfuse.version")
 
     # Gmail tool call with its thread_id
@@ -221,13 +236,12 @@ def test_full_turn_records_promised_attributes(exporter, monkeypatch):
     delivery = spans["deliver-results"][0]
     assert _meta(delivery, "result_ids") == [_meta(execution, "result_id")]
     assert _meta(delivery, "times_dispatched") == {_meta(execution, "result_id"): 1}
-    agent_turn = next(s for s in spans["interaction-agent"] if _meta(s, "turn_kind") == "agent-result")
+    agent_turn = next(s for s in spans["interaction.turn"] if _meta(s, "trigger") == "agent")
     assert agent_turn.parent.span_id == delivery.context.span_id
     assert _meta(agent_turn, "user_messages_sent") == 1
     reply_tool = spans["send_message_to_user"][0]
     assert reply_tool.parent.span_id == agent_turn.context.span_id
     assert reply_tool.attributes.get("langfuse.observation.type") == "tool"
-    assert "send_message_to_agent" not in spans  # shown as execution-agent instead
     # Agent results, and replies written from them, stay off the trace.
     assert "langfuse.observation.input" not in agent_turn.attributes
     assert "langfuse.observation.output" not in agent_turn.attributes
@@ -254,7 +268,7 @@ def test_timeout_is_recorded_as_error(exporter, monkeypatch):
     client.flush()
 
     assert result.error == "Timeout"
-    execution = _by_name(span_exporter.get_finished_spans())["execution-agent"][0]
+    execution = _by_name(span_exporter.get_finished_spans())["execution.run"][0]
     assert _meta(execution, "timed_out") is True
     assert execution.attributes.get("langfuse.observation.level") == "ERROR"
 
@@ -269,7 +283,7 @@ def test_helpers():
     assert found["participants"] == [trace_ids.hash_address("sam@x.com")]  # case-insensitive
     assert observability.usage_from_response(
         {"usage": {"prompt_tokens": 10, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": 4}}}
-    ) == {"input": 6, "output": 2, "input_cached_tokens": 4}
+    ) == {"input": 6, "output": 2, "cache_read_input_tokens": 4}
     assert observability.usage_from_response({}) is None
     # Reasoning tokens get their own exclusive bucket (OpenAI counts are inclusive).
     assert observability.usage_from_response(
@@ -321,9 +335,10 @@ def test_trigger_run_is_its_own_trace(exporter, monkeypatch):
     assert json.loads(root.attributes["langfuse.observation.input"])["trigger_id"] == 42
     assert json.loads(root.attributes["langfuse.observation.output"])["success"] is True
     assert "trigger" in root.attributes.get("langfuse.trace.tags", ())
-    execution = spans["execution-agent"][0]
+    execution = spans["execution.run"][0]
     assert execution.parent.span_id == root.context.span_id
     assert _meta(execution, "origin") == "trigger"
+    assert _meta(execution, "is_new_agent") is False and _meta(execution, "prior_requests") == 0
     assert _meta(execution, "trigger_id") == 42
     assert not any("ping" in str(v) for v in root.attributes.values())  # trigger text stays off the trace
 
@@ -354,13 +369,13 @@ def test_content_capture_is_opt_in(exporter, monkeypatch):
     client.flush()
     spans = _by_name(span_exporter.get_finished_spans())
 
-    generation = spans["decide-next-action"][0]
+    generation = spans["llm.interaction"][0]
     sent = json.loads(generation.attributes["langfuse.observation.input"])
     assert sent[0]["role"] == "system" and "reply to the invoice" in sent[1]["content"]
     gmail = spans["gmail_reply_to_thread"][0]
     assert json.loads(gmail.attributes["langfuse.observation.input"])["thread_id"] == THREAD_ID
     assert json.loads(gmail.attributes["langfuse.observation.output"])["sent"] is True
-    execution = spans["execution-agent"][0]
+    execution = spans["execution.run"][0]
     assert THREAD_ID in execution.attributes["langfuse.observation.input"]
 
     # Production always wins over the flag.
@@ -386,8 +401,8 @@ def test_summarization_gets_its_own_trace(exporter, monkeypatch):
     client.flush()
     spans = _by_name(span_exporter.get_finished_spans())
 
-    user_turn = spans["interaction-agent"][0]
-    summary_gen = spans["summarize-conversation"][0]
+    user_turn = spans["interaction.turn"][0]
+    summary_gen = spans["llm.summarizer"][0]
     root = spans["update-working-memory"][0]
     assert summary_gen.context.trace_id != user_turn.context.trace_id
     assert summary_gen.parent.span_id == root.context.span_id
@@ -416,7 +431,7 @@ def test_nested_execute_keeps_callers_trace(exporter, monkeypatch):
 
     asyncio.run(scenario())
     client.flush()
-    turn = _by_name(span_exporter.get_finished_spans())["interaction-agent"][0]
+    turn = _by_name(span_exporter.get_finished_spans())["interaction.turn"][0]
     assert turn.attributes.get("langfuse.trace.name") != "user-turn"
     assert not turn.attributes.get("session.id")
     assert "user-turn" in turn.attributes.get("langfuse.trace.tags", ())
@@ -432,7 +447,7 @@ def test_orphan_agent_message_gets_named_trace(exporter, monkeypatch):
     monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
     asyncio.run(InteractionAgentRuntime().handle_agent_message("status"))
     client.flush()
-    turn = _by_name(span_exporter.get_finished_spans())["interaction-agent"][0]
+    turn = _by_name(span_exporter.get_finished_spans())["interaction.turn"][0]
     assert turn.attributes.get("langfuse.trace.name") == "agent-message"
     assert turn.attributes.get("session.id")
 
@@ -461,7 +476,7 @@ def test_email_check_is_one_trace(exporter, monkeypatch):
     client.flush()
     spans = _by_name(span_exporter.get_finished_spans())
     root = spans["check-email-importance"][0]
-    generation = spans["classify-email-importance"][0]
+    generation = spans["llm.classifier"][0]
     assert root.parent is None and generation.parent.span_id == root.context.span_id
     assert root.attributes.get("langfuse.trace.name") == "email-importance-check"
     assert _meta(root, "thread_id") == trace_ids.hash_thread_id(THREAD_ID)
@@ -551,7 +566,7 @@ def test_user_turn_ignores_foreign_request_span(exporter, monkeypatch):
 
     asyncio.run(scenario())
     client.flush()
-    turn = _by_name(span_exporter.get_finished_spans())["interaction-agent"][0]
+    turn = _by_name(span_exporter.get_finished_spans())["interaction.turn"][0]
     assert turn.parent is None
     assert turn.attributes.get("langfuse.trace.name") == "user-turn"
     assert turn.attributes.get("session.id")
@@ -583,14 +598,14 @@ def test_error_text_stays_off_the_trace(exporter, monkeypatch):
     exported = _all_exported(span_exporter)
     assert "991823" not in exported and "jane@corp.com" not in exported
     spans = _by_name(span_exporter.get_finished_spans())
-    for name in ("decide-next-action", "interaction-agent"):
+    for name in ("llm.interaction", "interaction.turn"):
         attributes = spans[name][0].attributes
         assert attributes["langfuse.observation.level"] == "ERROR"
         # The category is still there to debug with.
         assert attributes["langfuse.observation.status_message"] == "OpenRouter request failed (429)"
     # A failed run keeps its metrics.
-    assert _meta(spans["interaction-agent"][0], "llm_calls") == 1
-    assert _meta(spans["interaction-agent"][0], "user_messages_sent") == 0
+    assert _meta(spans["interaction.turn"][0], "llm_calls") == 1
+    assert _meta(spans["interaction.turn"][0], "user_messages_sent") == 0
 
 
 def test_error_text_is_available_with_the_opt_in(exporter, monkeypatch):
@@ -684,11 +699,11 @@ def test_prompt_versions_ignore_date_and_agent_name(exporter, monkeypatch):
     client.flush()
     spans = _by_name(span_exporter.get_finished_spans())
 
-    searches = spans["search-email-query"]
+    searches = spans["llm.search"]
     assert [_meta(s, "prompt_date") for s in searches] == ["2026/12/11", "2026/12/12"]
     assert {s.attributes["langfuse.version"] for s in searches} == {system_prompt.PROMPT_VERSION}
     assert "2026/12/11" in sent[0] and "2026/12/12" in sent[1]  # the model still gets the date
-    assert len({s.attributes["langfuse.version"] for s in spans["plan-next-step"]}) == 1
+    assert len({s.attributes["langfuse.version"] for s in spans["llm.execution"]}) == 1
     assert "Reminder setter" in sent[2] and "Invoice search" in sent[3]
     # Editing the wording does change the version.
     assert observability.prompt_version(system_prompt.PROMPT_TEMPLATE + "!") != system_prompt.PROMPT_VERSION
@@ -708,7 +723,7 @@ def test_every_reply_the_user_sees_is_counted(exporter, monkeypatch, kind):
     monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
     _run_user_turn()
     client.flush()
-    turn = _by_name(span_exporter.get_finished_spans())["interaction-agent"][0]
+    turn = _by_name(span_exporter.get_finished_spans())["interaction.turn"][0]
     assert _meta(turn, "user_messages_sent") == 1
     assert _meta(turn, "drafts_shown") == (1 if kind == "draft" else 0)
     assert turn.attributes.get("langfuse.observation.output")
@@ -718,7 +733,7 @@ def test_every_reply_the_user_sees_is_counted(exporter, monkeypatch, kind):
 
 def test_rejected_dispatch_is_visible_and_reuse_has_position(exporter, monkeypatch):
     span_exporter, client = exporter
-    from server.agents.interaction_agent.runtime import InteractionAgentRuntime, _ToolCall
+    from server.agents.interaction_agent.runtime import InteractionAgentRuntime, _LoopSummary, _ToolCall
     from server.agents.interaction_agent import tools
 
     async def no_run(*_: Any, **__: Any):
@@ -730,18 +745,19 @@ def test_rejected_dispatch_is_visible_and_reuse_has_position(exporter, monkeypat
 
     async def scenario():
         runtime = InteractionAgentRuntime()
-        runtime._execute_tool(_ToolCall("bad", "send_message_to_agent", {"agent_name": "X"}))
-        good = runtime._execute_tool(
-            _ToolCall("ok", "send_message_to_agent", {"agent_name": "Second", "instructions": "go"}))
+        summary = _LoopSummary()
+        runtime._execute_tool(_ToolCall("bad", "send_message_to_agent", {"agent_name": "X"}), summary)
+        runtime._execute_tool(
+            _ToolCall("ok", "send_message_to_agent", {"agent_name": "Second", "instructions": "go"}), summary)
         await asyncio.sleep(0)
-        return good
 
-    good = asyncio.run(scenario())
+    asyncio.run(scenario())
     client.flush()
-    assert good.trace_info["roster_position"] == 2 and good.trace_info["created"] is False
-    rejected = _by_name(span_exporter.get_finished_spans())["send_message_to_agent"]
-    assert [_meta(s, "tool_call_id") for s in rejected] == ["bad"]
-    assert rejected[0].attributes["langfuse.observation.status_message"] == "Missing required arguments"
+    rejected, reused = _by_name(span_exporter.get_finished_spans())["route.send_message_to_agent"]
+    assert _meta(rejected, "tool_call_id") == "bad" and _meta(rejected, "decision") is None
+    assert rejected.attributes["langfuse.observation.status_message"] == "Missing required arguments"
+    assert _meta(reused, "decision") == "reuse" and _meta(reused, "roster_position") == 2
+    assert _meta(reused, "roster_size") == 2
 
 
 def test_search_result_selection_is_traced(exporter, monkeypatch):
@@ -781,3 +797,195 @@ def test_tests_use_a_throwaway_data_directory():
     from server.config import DATA_DIR
 
     assert DATA_DIR != Path(observability.__file__).resolve().parent / "data"
+
+
+def _message_agents(*names: Any) -> Dict[str, Any]:
+    """One model reply that messages several agents at once; ``None`` leaves the name out."""
+
+    response = _tool_call("send_message_to_agent", {})
+    response["choices"][0]["message"]["tool_calls"] = [
+        {"id": f"c{i}", "function": {
+            "name": "send_message_to_agent", "arguments": json.dumps(
+                {"instructions": "go", **({"agent_name": name} if name else {})})}}
+        for i, name in enumerate(names)
+    ]
+    return response
+
+
+def test_several_dispatches_in_one_turn(exporter, monkeypatch):
+    """The roster grows during the turn; what the model was shown does not."""
+
+    span_exporter, client = exporter
+    from server.agents.execution_agent import runtime as exec_runtime
+
+    async def llm(*, messages, tools, **_: Any):
+        if not tools or messages[-1]["role"] == "tool" or "<new_agent_message>" in messages[0]["content"]:
+            return _final("ok")
+        if "<new_user_message>" in messages[0]["content"]:
+            return _message_agents(None, "Email: Sam", "email sam", "Email: Sam")  # the first is rejected
+        return _final("done")
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    monkeypatch.setattr(exec_runtime, "get_tool_registry", lambda agent_name: {})
+    _run_user_turn()
+    client.flush()
+    spans = _by_name(span_exporter.get_finished_spans())
+
+    routes = spans["route.send_message_to_agent"]
+    assert [_meta(r, "dispatch_index_in_turn") for r in routes] == [1, 2, 3, 4]
+    routes = routes[1:]
+    assert [_meta(r, "decision") for r in routes] == ["create", "create", "reuse"]
+    assert [_meta(r, "roster_size") for r in routes] == [0, 1, 2]
+    assert {_meta(r, "roster_rendered") for r in routes} == {0}
+    # Two agents by name, one shared history file: the slug and request count show it.
+    runs = {s.parent.span_id: s for s in spans["execution.run"]}
+    runs = [runs[r.context.span_id] for r in routes]
+    assert [_meta(r, "agent_name") for r in runs] == ["Email: Sam", "email sam", "Email: Sam"]
+    assert {_meta(r, "agent_slug") for r in runs} == {"email-sam"}
+    assert [_meta(r, "prior_requests") for r in runs] == [0, 1, 2]
+    assert [_meta(r, "is_new_agent") for r in runs] == [True, True, False]
+
+
+def test_turn_output_is_everything_the_user_was_told(exporter, monkeypatch):
+    span_exporter, client = exporter
+    replies = iter([
+        _tool_call("send_message_to_user", {"message": "On it."}),
+        _tool_call("send_message_to_user", {"message": "All done."}),
+        _final(""),
+    ])
+
+    async def llm(**_: Any):
+        return next(replies)
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    _run_user_turn()
+    client.flush()
+    turn = _by_name(span_exporter.get_finished_spans())["interaction.turn"][0]
+    assert turn.attributes["langfuse.observation.output"] == "On it.\n\nAll done."
+
+
+def test_generation_records_returned_model_and_cost(exporter, monkeypatch):
+    span_exporter, client = exporter
+
+    async def llm(**_: Any):
+        return {**_final("x"), "model": "served-model",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.0123}}
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    asyncio.run(llm_client.request_chat_completion(model="asked-model", messages=[]))
+    client.flush()
+    generation = span_exporter.get_finished_spans()[0]
+    assert generation.attributes["langfuse.observation.model.name"] == "served-model"
+    assert _meta(generation, "requested_model") == "asked-model"
+    assert json.loads(generation.attributes["langfuse.observation.cost_details"]) == {"total": 0.0123}
+
+
+@pytest.fixture()
+def composio(monkeypatch):
+    """Replace the Composio client; set ``composio.result`` to what Gmail answers."""
+
+    from types import SimpleNamespace
+    from server.services.gmail import client as gmail_client
+
+    state = SimpleNamespace(result={"data": {}, "error": None, "successful": True})
+    tools = SimpleNamespace(execute=lambda *_, **__: state.result)
+    fake = SimpleNamespace(client=SimpleNamespace(tools=tools))
+    monkeypatch.setattr(gmail_client, "_get_composio_client", lambda: fake)
+    return state
+
+
+def _gmail_span(exporter, tool: str, arguments: Dict[str, Any]):
+    from server.services.gmail import execute_gmail_tool
+
+    span_exporter, client = exporter
+    with client.start_as_current_observation(name="parent"):
+        execute_gmail_tool(tool, "u", arguments=arguments)
+    client.flush()
+    assert "sam@seed.example" not in _all_exported(span_exporter)
+    assert THREAD_ID not in _all_exported(span_exporter)
+    return _by_name(span_exporter.get_finished_spans())[f"tool.{tool}"][0]
+
+
+def test_blocked_reply_is_recorded_with_its_thread(exporter, composio, monkeypatch):
+    monkeypatch.setattr(get_settings(), "block_sends", True)
+    span = _gmail_span(
+        exporter, "GMAIL_REPLY_TO_THREAD", {"thread_id": THREAD_ID, "recipient_email": "Sam@seed.example"})
+    assert _meta(span, "kind") == "send" and _meta(span, "blocked") is True
+    assert _meta(span, "thread_id") == trace_ids.hash_thread_id(THREAD_ID)
+    assert _meta(span, "recipient") == trace_ids.hash_address("sam@seed.example")
+
+
+def test_draft_call_joins_draft_to_thread(exporter, composio):
+    composio.result = {"data": {"id": "r-77", "message": {"id": "m1", "threadId": THREAD_ID}}, "successful": True}
+    span = _gmail_span(exporter, "GMAIL_CREATE_EMAIL_DRAFT", {"recipient_email": "sam@seed.example"})
+    assert _meta(span, "kind") == "draft" and _meta(span, "blocked") is False
+    assert _meta(span, "draft_id") == "r-77"
+    assert _meta(span, "thread_id") == trace_ids.hash_thread_id(THREAD_ID)
+
+
+def test_forward_is_recorded_with_its_message(exporter, composio):
+    """A forward names a message, not a thread."""
+
+    span = _gmail_span(exporter, "GMAIL_FORWARD_MESSAGE", {"message_id": "m1", "recipient_email": "sam@seed.example"})
+    assert _meta(span, "kind") == "send"
+    assert _meta(span, "message_id") == trace_ids.hash_message_id("m1")
+
+
+def test_gmail_error_is_visible_without_its_text(exporter, composio):
+    composio.result = {"data": {}, "error": SECRET, "successful": False}
+    span = _gmail_span(exporter, "GMAIL_FETCH_EMAILS", {"query": "x"})
+    assert _meta(span, "kind") == "read"
+    assert span.attributes["langfuse.observation.level"] == "WARNING"
+    assert "991823" not in _all_exported(exporter[0])
+
+
+def test_gmail_call_outside_a_trace_makes_no_trace(exporter, composio):
+    """The inbox watcher polls every minute; each poll would be its own trace."""
+
+    from server.services.gmail import execute_gmail_tool
+
+    span_exporter, client = exporter
+    execute_gmail_tool("GMAIL_FETCH_EMAILS", "u")
+    client.flush()
+    assert span_exporter.get_finished_spans() == ()
+
+
+@pytest.mark.parametrize("inside_experiment", [False, True])
+def test_step_and_variant_reach_every_span(exporter, monkeypatch, inside_experiment):
+    span_exporter, client = exporter
+    from server.agents.execution_agent import runtime as exec_runtime
+    from server.agents.interaction_agent.runtime import InteractionAgentRuntime
+
+    monkeypatch.setattr(get_settings(), "variant", "fix-1")
+    monkeypatch.setattr(llm_client, "_post_chat_completion", _fake_llm)
+    monkeypatch.setattr(
+        exec_runtime, "get_tool_registry", lambda agent_name: {"gmail_reply_to_thread": lambda **kw: {"sent": True}})
+
+    async def scenario():
+        if inside_experiment:
+            with client.start_as_current_observation(name="experiment-item-task"):
+                await InteractionAgentRuntime().execute("hi", step_id="S7")
+        else:
+            await InteractionAgentRuntime().execute("hi", step_id="S7")
+        await _drain()
+
+    asyncio.run(scenario())
+    client.flush()
+    spans = [s for s in span_exporter.get_finished_spans() if s.name != "experiment-item-task"]
+    assert {"interaction.turn", "route.send_message_to_agent", "execution.run", "llm.execution"} <= {
+        s.name for s in spans}
+    for span in spans:
+        assert "variant:fix-1" in span.attributes["langfuse.trace.tags"], span.name
+        assert json.loads(span.attributes["langfuse.trace.metadata.variant"]) == "fix-1"
+        assert json.loads(span.attributes["langfuse.trace.metadata.step_id"]) == "S7"
+
+
+def test_background_traces_carry_the_variant(exporter):
+    span_exporter, client = exporter
+    with observability.new_trace("trigger-run", "trigger", metadata={"trigger_id": "1"}):
+        with observability.traced_observation("work"):
+            pass
+    client.flush()
+    attributes = span_exporter.get_finished_spans()[0].attributes
+    assert set(attributes["langfuse.trace.tags"]) == {"trigger", "variant:baseline"}
+    assert json.loads(attributes["langfuse.trace.metadata.trigger_id"]) == "1"

@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from .runtime import ExecutionAgentRuntime, ExecutionResult
 from ...logging_config import logger
+from ...services.execution.log_store import agent_slug
 from ...observability import content_if_enabled, error_fields, record_dispatch, traced_observation
 
 
@@ -52,20 +53,28 @@ class ExecutionBatchManager:
         instructions: str,
         request_id: Optional[str] = None,
         dispatch_info: Optional[Dict[str, Any]] = None,
+        queued_at: Optional[float] = None,
     ) -> ExecutionResult:
-        """Execute an agent asynchronously and buffer the result for batch dispatch."""
+        """Execute an agent asynchronously and buffer the result for batch dispatch.
 
+        ``dispatch_info`` and ``queued_at`` (a ``time.monotonic()`` value) are only traced.
+        """
+
+        queued_at = time.monotonic() if queued_at is None else queued_at
         if not request_id:
             request_id = str(uuid.uuid4())
 
         batch_id = await self._register_pending_execution(agent_name, instructions, request_id)
 
         with traced_observation(
-            name="execution-agent",
+            name="execution.run",
             as_type="agent",
             input=content_if_enabled(instructions),
             metadata={
                 "agent_name": agent_name,
+                # Names with the same slug share one history file.
+                "agent_slug": agent_slug(agent_name),
+                "queue_wait_ms": round((time.monotonic() - queued_at) * 1000, 1),
                 "batch_id": batch_id,
                 "timeout_s": self.timeout_seconds,
                 **(dispatch_info or {}),
@@ -106,7 +115,7 @@ class ExecutionBatchManager:
             span.update(
                 output=content_if_enabled(result.response),
                 metadata={
-                    "llm_calls": runtime.llm_calls if runtime else 0,
+                    "iterations": runtime.llm_calls if runtime else 0,
                     "result_id": result.result_id,
                     "success": result.success,
                     "timed_out": timed_out,

@@ -6,7 +6,13 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from ..config import get_settings
-from ..observability import content_if_enabled, prompt_version as _prompt_version, traced_observation, usage_from_response
+from ..observability import (
+    content_if_enabled,
+    cost_from_response,
+    prompt_version as _prompt_version,
+    traced_observation,
+    usage_from_response,
+)
 
 OpenRouterBaseURL = get_settings().openrouter_base_url
 
@@ -85,6 +91,7 @@ async def request_chat_completion(
         version=version,
         input=content_if_enabled(_build_messages(messages, system)),
         metadata={
+            "requested_model": model,
             "message_count": len(messages),
             "tool_count": len(tools or []),
             "prompt_cache_key": prompt_cache_key,
@@ -113,14 +120,15 @@ async def request_chat_completion(
             "finish_reason": finish_reason,
         }
         generation.update(
+            model=response.get("model"),
             usage_details=usage,
+            cost_details=cost_from_response(response),
             # Which tools the model chose (names + call IDs; arguments and text stay
             # off the trace unless content capture is opted in).
             output=content_if_enabled(message) or decision,
             metadata={
                 **decision,
                 "usage_reported": usage is not None,
-                "response_model": response.get("model"),
             },
             level="WARNING" if finish_reason == "length" else None,
             status_message="completion truncated (finish_reason=length)" if finish_reason == "length" else None,

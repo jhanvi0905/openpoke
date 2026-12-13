@@ -162,7 +162,7 @@ async def _run_email_search(
             system=get_system_prompt(today),
             api_key=api_key,
             tools=[GMAIL_FETCH_EMAILS_SCHEMA, _COMPLETION_TOOL_SCHEMA],
-            observation_name="search-email-query",
+            observation_name="llm.search",
             prompt_cache_key="search-email",
             prompt_version=PROMPT_VERSION,
             trace_metadata={"prompt_date": today},

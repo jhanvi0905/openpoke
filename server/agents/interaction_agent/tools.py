@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
@@ -123,11 +124,14 @@ def send_message_to_agent(
     existing_agents = roster.get_agents()
     is_new = agent_name not in existing_agents
 
+    logs = get_execution_agent_logs()
     similar_name = find_similar_name(agent_name, existing_agents) if is_new else None
     trace_info: Dict[str, Any] = {
         "tool_call_id": tool_call_id,
-        "chosen_name": agent_name,
-        "created": is_new,
+        "requested_name": agent_name,
+        "resolved_agent": agent_name,  # the app uses the requested name as is
+        "decision": "create" if is_new else "reuse",
+        "roster_size": len(existing_agents),
         # 1-based place in the list the model was shown; None for a new agent.
         "roster_position": None if is_new else existing_agents.index(agent_name) + 1,
         "flag_possible_duplicate": similar_name is not None,
@@ -135,11 +139,16 @@ def send_message_to_agent(
         "ids_passed": ids_in_text(instructions),
         "instructions_tokens_est": estimate_tokens(instructions),
     }
+    run_info = {
+        "tool_call_id": tool_call_id,
+        "is_new_agent": is_new,
+        "prior_requests": logs.count_requests(agent_name),
+    }
 
     if is_new:
         roster.add_agent(agent_name)
 
-    get_execution_agent_logs().record_request(agent_name, instructions)
+    logs.record_request(agent_name, instructions)
 
     action = "Created" if is_new else "Reused"
     logger.info(f"{action} agent: {agent_name}")
@@ -147,7 +156,7 @@ def send_message_to_agent(
     async def _execute_async() -> None:
         try:
             result = await _EXECUTION_BATCH_MANAGER.execute_agent(
-                agent_name, instructions, dispatch_info=trace_info
+                agent_name, instructions, dispatch_info=run_info, queued_at=queued_at
             )
             status = "SUCCESS" if result.success else "FAILED"
             logger.info(f"Agent '{agent_name}' completed: {status}")
@@ -160,6 +169,7 @@ def send_message_to_agent(
         logger.error("No running event loop available for async execution")
         return ToolResult(success=False, payload={"error": "No event loop available"})
 
+    queued_at = time.monotonic()
     loop.create_task(_execute_async())
 
     return ToolResult(

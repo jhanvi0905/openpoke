@@ -10,6 +10,7 @@ from ..agents.execution_agent.batch_manager import ExecutionBatchManager
 from ..agents.execution_agent.runtime import ExecutionResult
 from ..logging_config import logger
 from ..observability import error_fields, new_trace, traced_observation
+from .execution import get_execution_agent_logs
 from .triggers import TriggerRecord, get_trigger_service
 
 
@@ -106,7 +107,12 @@ class TriggerScheduler:
                     result = await execution_manager.execute_agent(
                         trigger.agent_name,
                         instructions,
-                        dispatch_info={"origin": "trigger", "trigger_id": trigger.id},
+                        dispatch_info={
+                            "origin": "trigger",
+                            "trigger_id": trigger.id,
+                            "is_new_agent": False,  # a trigger belongs to the agent that set it
+                            "prior_requests": get_execution_agent_logs().count_requests(trigger.agent_name),
+                        },
                     )
                     trigger_span.update(
                         output={"success": result.success, "result_id": result.result_id},

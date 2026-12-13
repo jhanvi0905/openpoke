@@ -13,6 +13,8 @@ from fastapi.responses import JSONResponse
 from ...config import Settings, get_settings
 from ...logging_config import logger
 from ...models import GmailConnectPayload, GmailDisconnectPayload, GmailStatusPayload
+from ...observability import error_fields, has_active_trace, traced_observation
+from ...trace_ids import draft_ids_in, hash_message_id, participants_in, thread_ids_in
 from ...utils import error_response
 
 
@@ -480,7 +482,7 @@ def _normalize_tool_response(result: Any) -> Dict[str, Any]:
     return payload_dict
 
 
-def _blocked_response(tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+def _blocked_response(tool_name: str, _user_id: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
     """Log a blocked call and return what a successful one looks like to the agent."""
 
     logged = {
@@ -511,15 +513,35 @@ def execute_gmail_tool(
     prepared_arguments.setdefault("user_id", "me")
 
     kind = _TOOL_KINDS.get(tool_name, "other")
-    if get_settings().block_sends and kind not in {"read", "draft"}:
-        return _blocked_response(tool_name, prepared_arguments)
+    blocked = get_settings().block_sends and kind not in {"read", "draft"}
+    call = _blocked_response if blocked else _call_composio
+    if not has_active_trace():  # e.g. the inbox poll, which would start a trace every minute
+        return call(tool_name, composio_user_id, prepared_arguments)
 
+    with traced_observation(name=f"tool.{tool_name}", as_type="tool", metadata={"kind": kind, "blocked": blocked}) as span:
+        result = call(tool_name, composio_user_id, prepared_arguments)
+        # A fetch returns many threads; a draft or send result names the one it touched.
+        touched = [prepared_arguments] if kind == "read" else [prepared_arguments, result]
+        recipient = {"recipient_email": prepared_arguments.get("recipient_email")}
+        span.update(
+            metadata={
+                "thread_id": next(iter(thread_ids_in(touched)), None),
+                "recipient": next(iter(participants_in(recipient)), None),
+                "draft_id": next(iter(draft_ids_in(touched)), None),
+                "message_id": hash_message_id(prepared_arguments.get("message_id")),  # forwards only
+            },
+            **error_fields(result.get("error"), level="WARNING"),
+        )
+        return result
+
+
+def _call_composio(tool_name: str, composio_user_id: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
     try:
         client = _get_composio_client()
         result = client.client.tools.execute(
             tool_name,
             user_id=composio_user_id,
-            arguments=prepared_arguments,
+            arguments=arguments,
         )
         return _normalize_tool_response(result)
     except Exception as exc:

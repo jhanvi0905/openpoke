@@ -16,7 +16,7 @@ from ...utils.timezones import now_in_user_timezone
 _EXECUTION_LOG_DIR = DATA_DIR / "execution_agents"
 
 
-def _slugify(name: str) -> str:
+def agent_slug(name: str) -> str:
     """Convert agent name to filesystem-safe slug."""
     slug = "".join(ch.lower() if ch.isalnum() else "-" for ch in name.strip()).strip("-")
     while "--" in slug:
@@ -56,7 +56,7 @@ class ExecutionAgentLogStore:
 
     def _lock_for(self, agent_name: str) -> threading.Lock:
         """Get or create a lock for an agent."""
-        slug = _slugify(agent_name)
+        slug = agent_slug(agent_name)
         with self._global_lock:
             if slug not in self._locks:
                 self._locks[slug] = threading.Lock()
@@ -64,7 +64,7 @@ class ExecutionAgentLogStore:
 
     def _log_path(self, agent_name: str) -> Path:
         """Get log file path for an agent."""
-        return self._base_dir / f"{_slugify(agent_name)}.log"
+        return self._base_dir / f"{agent_slug(agent_name)}.log"
 
     def _append(self, agent_name: str, tag: str, payload: str) -> None:
         """Append an entry with the given tag."""
@@ -112,6 +112,10 @@ class ExecutionAgentLogStore:
     def record_request(self, agent_name: str, instructions: str) -> None:
         """Record an incoming request from the interaction agent."""
         self._append(agent_name, "agent_request", instructions)
+
+    def count_requests(self, agent_name: str) -> int:
+        """How many requests this agent's history file holds."""
+        return sum(tag == "agent_request" for tag, _, _ in self.iter_entries(agent_name))
 
     def record_action(self, agent_name: str, description: str) -> None:
         """Record an agent action (tool call)."""
