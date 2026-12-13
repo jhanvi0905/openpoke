@@ -8,7 +8,7 @@ import httpx
 from ..config import get_settings
 from ..observability import content_if_enabled, prompt_version as _prompt_version, traced_observation, usage_from_response
 
-OpenRouterBaseURL = "https://api.meta.ai/v1"
+OpenRouterBaseURL = get_settings().openrouter_base_url
 
 
 class OpenRouterError(RuntimeError):

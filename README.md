@@ -28,6 +28,7 @@ OpenPoke is a simplified, open-source take on [Interaction Company’s](https://
    - Create an account at [openrouter.ai](https://openrouter.ai/)
    - Generate an API key
    - Replace `your_openrouter_api_key_here` with your actual key in `.env`
+   - To use another OpenAI-compatible provider, set `OPENROUTER_BASE_URL`, `OPENPOKE_INTERACTION_MODEL` and `OPENPOKE_EXECUTION_MODEL`
    
    **Composio (Required for Gmail)**
    - Sign in at [composio.dev](https://composio.dev/)
