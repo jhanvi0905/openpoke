@@ -72,7 +72,7 @@ class _NoopLangfuse:
     def update_current_span(self, **_: Any) -> None:
         return None
 
-    def score_current_trace(self, **_: Any) -> None:
+    def create_score(self, **_: Any) -> None:
         return None
 
     def flush(self) -> None:
@@ -89,6 +89,11 @@ _session_lock = threading.Lock()
 # only, and bounded so a long-running server does not accumulate old results.
 _MAX_TRACKED_RESULTS = 1000
 _dispatch_counts: "OrderedDict[str, int]" = OrderedDict()
+
+# Per user turn (keyed by trace ID): work still running, and the worst outcome so
+# far. Bounded like the counts above.
+_OUTCOMES = ("completed", "timed_out", "failed")  # best to worst
+_turns: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 
 _LANGFUSE_SCOPE = "langfuse-sdk"
 _PLACEHOLDER_MARKERS = ("your_", "_here")
@@ -342,6 +347,67 @@ def dispatch_counts(result_ids: Iterable[str]) -> Dict[str, int]:
     return {result_id: _dispatch_counts.get(result_id, 0) for result_id in result_ids}
 
 
+def start_turn_work() -> Optional[str]:
+    """Count one more assistant pass or agent as running for the current turn.
+
+    Returns the turn ID (the trace ID) to hand to ``record_turn_outcome`` and
+    ``end_turn_work``, or ``None`` outside a trace.
+    """
+
+    if not has_active_trace():
+        return None
+    turn_id = format(otel_trace.get_current_span().get_span_context().trace_id, "032x")
+    turn = _turns.setdefault(turn_id, {"running": 0, "outcome": "completed"})
+    turn["running"] += 1
+    while len(_turns) > _MAX_TRACKED_RESULTS:
+        _turns.popitem(last=False)
+    return turn_id
+
+
+def record_turn_outcome(turn_ids: Iterable[Optional[str]], outcome: str) -> None:
+    """Note how a piece of work ended; each turn keeps its worst outcome."""
+
+    for turn_id in turn_ids:
+        turn = _turns.get(turn_id or "")
+        if turn:
+            turn["outcome"] = max(turn["outcome"], outcome, key=_OUTCOMES.index)
+
+
+def end_turn_work(turn_ids: Iterable[Optional[str]]) -> None:
+    """Count work as done, and score each turn that has nothing left running."""
+
+    for turn_id in turn_ids:
+        turn = _turns.get(turn_id or "")
+        if not turn:
+            continue
+        turn["running"] -= 1
+        if turn["running"] == 0:
+            get_langfuse().create_score(
+                name="turn_outcome",
+                value=turn["outcome"],
+                data_type="CATEGORICAL",
+                trace_id=turn_id,
+                score_id=f"{turn_id}:turn_outcome",  # a second write replaces the first
+            )
+
+
+@contextmanager
+def assistant_pass(turn_ids: Optional[List[Optional[str]]]) -> Iterator[List[Optional[str]]]:
+    """Track one assistant pass: over agent results from ``turn_ids``, or else its own turn.
+
+    An agent counts as running until the pass that handles its result has ended.
+    """
+
+    turn_ids = turn_ids or [start_turn_work()]
+    try:
+        yield turn_ids
+    except BaseException:
+        record_turn_outcome(turn_ids, "failed")
+        raise
+    finally:
+        end_turn_work(turn_ids)
+
+
 def payload_sizes(arguments: Any, result: Any) -> Dict[str, int]:
     """Estimated size of a tool call's input and output: sizes only, never content."""
 
@@ -419,6 +485,7 @@ def _as_int(value: Any) -> int:
 
 
 __all__ = [
+    "assistant_pass",
     "capture_content",
     "content_if_enabled",
     "cost_from_response",
@@ -434,10 +501,12 @@ __all__ = [
     "payload_sizes",
     "prompt_version",
     "record_dispatch",
+    "record_turn_outcome",
     "resolve_release",
     "returned_error",
     "rotate_session_id",
     "set_langfuse_client",
+    "start_turn_work",
     "trace_labels",
     "traced_observation",
     "usage_from_response",

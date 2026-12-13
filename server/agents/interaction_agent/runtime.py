@@ -18,16 +18,17 @@ from ...services.conversation import get_conversation_log, get_working_memory_lo
 from ...openrouter_client import request_chat_completion
 from ...logging_config import logger
 from ...observability import (
+    assistant_pass,
     capture_content,
     content_if_enabled,
     dispatch_counts,
     error_fields,
     estimate_tokens,
-    get_langfuse,
     get_session_id,
     has_active_trace,
     new_trace,
     payload_sizes,
+    record_turn_outcome,
     trace_labels,
     traced_observation,
 )
@@ -114,24 +115,24 @@ class InteractionAgentRuntime:
         self,
         agent_message: str,
         result_ids: Optional[List[str]] = None,
-        outcome: Optional[str] = None,
+        turn_ids: Optional[List[Optional[str]]] = None,
     ) -> InteractionResult:
         """Process a status update emitted by an execution agent.
 
         Runs inside the ``deliver-results`` span, so it joins the trace of the
         execution that completed the batch. Callers without a trace (e.g. a
         future background notifier) get their own ``agent-message`` trace in the
-        current session instead of an unnamed orphan. ``outcome`` says how the
-        executions ended and is only traced.
+        current session instead of an unnamed orphan. ``turn_ids`` are the
+        user turns that started these executions and are only traced.
         """
 
         if has_active_trace():
             return await self._run_traced(
-                agent_message, message_type="agent", result_ids=result_ids or [], outcome=outcome
+                agent_message, message_type="agent", result_ids=result_ids or [], turn_ids=turn_ids
             )
         with new_trace("agent-message", "agent-message"):
             return await self._run_traced(
-                agent_message, message_type="agent", result_ids=result_ids or [], outcome=outcome
+                agent_message, message_type="agent", result_ids=result_ids or [], turn_ids=turn_ids
             )
 
     # Shared traced wrapper for user turns and agent-result turns
@@ -141,7 +142,7 @@ class InteractionAgentRuntime:
         *,
         message_type: str,
         result_ids: Optional[List[str]] = None,
-        outcome: Optional[str] = None,
+        turn_ids: Optional[List[Optional[str]]] = None,
     ) -> InteractionResult:
         system_prompt = build_system_prompt()
         is_user = message_type == "user"
@@ -153,7 +154,7 @@ class InteractionAgentRuntime:
             # written from them, can quote emails, so they need the opt-in.
             input=text if is_user else content_if_enabled(text),
             version=PROMPT_VERSION,
-        ) as span:
+        ) as span, assistant_pass(turn_ids) as scored_turns:
             roster_text = render_active_agents()  # reloads roster.json
             roster_names = get_agent_roster().get_agents()
             span.update(
@@ -201,12 +202,8 @@ class InteractionAgentRuntime:
             )
             # The root closes before the agents it started, so how the turn ended goes on
             # the trace as a score, once nothing is left running. No score: never finished.
-            if (is_user or outcome) and not summary.dispatches:
-                get_langfuse().score_current_trace(
-                    name="turn_outcome",
-                    value="failed" if result.error else outcome or "completed",
-                    data_type="CATEGORICAL",
-                )
+            if not result.success:
+                record_turn_outcome(scored_turns, "failed")
             return result
 
     # Run one interaction turn: log the message, loop with the LLM, record the reply

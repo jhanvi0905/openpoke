@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from ...logging_config import logger
-from ...observability import estimate_tokens
+from ...observability import estimate_tokens, start_turn_work
 from ...services.conversation import get_conversation_log
 from ...services.execution import find_similar_name, get_agent_roster, get_execution_agent_logs
 from ...trace_ids import ids_in_text
@@ -156,7 +156,7 @@ def send_message_to_agent(
     async def _execute_async() -> None:
         try:
             result = await _EXECUTION_BATCH_MANAGER.execute_agent(
-                agent_name, instructions, dispatch_info=run_info, queued_at=queued_at
+                agent_name, instructions, dispatch_info=run_info, queued_at=queued_at, turn_id=turn_id
             )
             status = "SUCCESS" if result.success else "FAILED"
             logger.info(f"Agent '{agent_name}' completed: {status}")
@@ -170,6 +170,7 @@ def send_message_to_agent(
         return ToolResult(success=False, payload={"error": "No event loop available"})
 
     queued_at = time.monotonic()
+    turn_id = start_turn_work()  # before the task starts, so the turn cannot look finished
     loop.create_task(_execute_async())
 
     return ToolResult(

@@ -1038,34 +1038,158 @@ def test_turn_outcome_is_scored_on_the_trace(exporter, monkeypatch, execution_ll
     _run_turn_with_execution(monkeypatch, execution_llm, timeout)
     client.flush()
     root = next(s for s in span_exporter.get_finished_spans() if s.parent is None)
-    assert [(s["name"], s["value"], s["trace_id"]) for s in client.scores] == [
-        ("turn_outcome", outcome, format(root.context.trace_id, "032x"))]
+    turn_id = format(root.context.trace_id, "032x")
+    assert [(s["name"], s["value"], s["trace_id"], s["score_id"]) for s in client.scores] == [
+        ("turn_outcome", outcome, turn_id, f"{turn_id}:turn_outcome")]
 
 
-def test_retry_that_succeeds_is_scored_once_as_completed(exporter, monkeypatch):
-    span_exporter, client = exporter
+async def _take_turns(*messages: str) -> None:
+    """Send each message as its own user turn, the next one while the last one's agent still runs."""
+
     from server.agents.interaction_agent.runtime import InteractionAgentRuntime
 
+    for message in messages:
+        await InteractionAgentRuntime().execute(message)
+    await _drain()
+
+
+def _dispatch(agent: str) -> Dict[str, Any]:
+    return _tool_call("send_message_to_agent", {"agent_name": agent, "instructions": agent})
+
+
+def _is_interaction(tools) -> bool:
+    return "send_message_to_agent" in {t["function"]["name"] for t in tools or []}
+
+
+def test_successful_retry_keeps_the_failure(exporter, monkeypatch):
+    _, client = exporter
     execution_calls = []
 
     async def llm(*, messages, tools, **_: Any):
-        if "send_message_to_agent" not in {t["function"]["name"] for t in tools or []}:
+        if not _is_interaction(tools):
             execution_calls.append(1)
             return await (_crashes() if len(execution_calls) == 1 else _finishes())
         retry = "[FAILED]" in messages[0]["content"].split("<new_agent_message>")[-1]
         if messages[-1]["role"] != "tool" and ("<new_user_message>" in messages[0]["content"] or retry):
-            return _tool_call("send_message_to_agent", {"agent_name": "Invoice Email", "instructions": "reply"})
+            return _dispatch("Invoice Email")
         return _final("ok")
 
     monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    asyncio.run(_take_turns("reply to the invoice"))
+    assert len(execution_calls) == 2
+    assert [s["value"] for s in client.scores] == ["failed"]
+
+
+def test_agent_delivered_before_the_next_one_starts_is_scored_once(exporter, monkeypatch):
+    """The first agent fails and is answered while the pass that started it is still running."""
+
+    _, client = exporter
 
     async def scenario():
-        await InteractionAgentRuntime().execute("reply to the invoice")
-        await _drain()
+        answered = asyncio.Event()
+
+        async def llm(*, messages, tools, **_: Any):
+            if not _is_interaction(tools):
+                return await (_crashes() if messages[0]["content"] == "first" else _finishes())
+            if "<new_agent_message>" in messages[0]["content"]:
+                answered.set()
+                return _final("ok")
+            steps = sum(m["role"] == "tool" for m in messages)
+            if steps == 0:
+                return _dispatch("first")
+            await answered.wait()
+            await asyncio.sleep(0.05)  # let the first delivery end
+            return _dispatch("second") if steps == 1 else _final("ok")
+
+        monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+        await _take_turns("do two things")
 
     asyncio.run(scenario())
-    assert len(execution_calls) == 2
-    assert [s["value"] for s in client.scores] == ["completed"]
+    assert [s["value"] for s in client.scores] == ["failed"]
+
+
+def test_assistant_crash_is_not_hidden_by_a_later_success(exporter, monkeypatch):
+    """The assistant starts an agent and then crashes; the agent still succeeds."""
+
+    _, client = exporter
+
+    async def llm(*, messages, tools, **_: Any):
+        if not _is_interaction(tools):
+            return await _finishes()
+        if "<new_agent_message>" in messages[0]["content"]:
+            return _final("ok")
+        return await _crashes() if messages[-1]["role"] == "tool" else _dispatch("Invoice Email")
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    asyncio.run(_take_turns("reply to the invoice"))
+    assert [s["value"] for s in client.scores] == ["failed"]
+
+
+def test_shared_batch_scores_each_turn_with_its_own_outcome(exporter, monkeypatch):
+    """Agents of two user turns come back in one batch; the first turn's agent failed."""
+
+    span_exporter, client = exporter
+
+    async def scenario():
+        second_started = asyncio.Event()
+
+        async def llm(*, messages, tools, **_: Any):
+            if not _is_interaction(tools):
+                if messages[0]["content"] == "turn one":
+                    await second_started.wait()
+                    return await _crashes()
+                second_started.set()
+                await asyncio.sleep(0.05)  # finish last
+                return await _finishes()
+            if messages[-1]["role"] == "tool" or "<new_agent_message>" in messages[0]["content"]:
+                return _final("ok")
+            return _dispatch(messages[0]["content"].split("<new_user_message>\n")[1].split("\n")[0])
+
+        monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+        await _take_turns("turn one", "turn two")
+
+    asyncio.run(scenario())
+    client.flush()
+    spans = span_exporter.get_finished_spans()
+    assert len(_by_name(spans)["deliver-results"]) == 1  # they did share a batch
+    turn_of = {
+        format(s.context.trace_id, "032x"): s.attributes["langfuse.observation.input"]
+        for s in spans if s.parent is None}
+    assert {(turn_of[s["trace_id"]], s["value"]) for s in client.scores} == {
+        ("turn one", "failed"), ("turn two", "completed")}
+    assert len(client.scores) == 2
+
+
+def test_later_run_in_the_same_trace_keeps_the_failure(exporter, monkeypatch):
+    """Both writes use one score ID, so the second replaces the first and must not be better."""
+
+    _, client = exporter
+    replies = [_crashes, _finishes]
+
+    async def llm(**_: Any):
+        return await replies.pop(0)()
+
+    async def scenario():
+        with client.start_as_current_observation(name="experiment-item-task"):
+            await _take_turns("one", "two")
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    asyncio.run(scenario())
+    assert client.scores[-1]["value"] == "failed"
+    assert len({s["score_id"] for s in client.scores}) == 1
+
+
+def test_crash_outside_the_llm_loop_is_scored(exporter, monkeypatch):
+    _, client = exporter
+    from server.agents.interaction_agent import runtime as interaction_runtime
+
+    def broken_roster():
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(interaction_runtime, "render_active_agents", broken_roster)
+    with pytest.raises(RuntimeError):
+        asyncio.run(_take_turns("hi"))
+    assert [s["value"] for s in client.scores] == ["failed"]
 
 
 @pytest.mark.parametrize("reply, outcome", [(_finishes, "completed"), (_crashes, "failed")])

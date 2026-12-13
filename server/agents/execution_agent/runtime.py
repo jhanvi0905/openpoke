@@ -50,6 +50,7 @@ class ExecutionResult:
     error: Optional[str] = None
     tools_executed: List[str] = None
     result_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    turn_id: Optional[str] = None  # the user turn that started this run; only traced
 
 
 class ExecutionAgentRuntime:

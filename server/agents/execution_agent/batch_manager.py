@@ -12,7 +12,14 @@ from typing import Any, Dict, List, Optional
 from .runtime import ExecutionAgentRuntime, ExecutionResult
 from ...logging_config import logger
 from ...services.execution.log_store import agent_slug
-from ...observability import content_if_enabled, error_fields, record_dispatch, traced_observation
+from ...observability import (
+    content_if_enabled,
+    error_fields,
+    record_dispatch,
+    record_turn_outcome,
+    start_turn_work,
+    traced_observation,
+)
 
 
 @dataclass
@@ -54,13 +61,16 @@ class ExecutionBatchManager:
         request_id: Optional[str] = None,
         dispatch_info: Optional[Dict[str, Any]] = None,
         queued_at: Optional[float] = None,
+        turn_id: Optional[str] = None,
     ) -> ExecutionResult:
         """Execute an agent asynchronously and buffer the result for batch dispatch.
 
-        ``dispatch_info`` and ``queued_at`` (a ``time.monotonic()`` value) are only traced.
+        ``dispatch_info``, ``queued_at`` (a ``time.monotonic()`` value) and ``turn_id``
+        (from ``start_turn_work``) are only traced.
         """
 
         queued_at = time.monotonic() if queued_at is None else queued_at
+        turn_id = turn_id or start_turn_work()
         if not request_id:
             request_id = str(uuid.uuid4())
 
@@ -126,6 +136,9 @@ class ExecutionBatchManager:
                 **error_fields(result.error),
             )
 
+        result.turn_id = turn_id
+        record_turn_outcome([turn_id], "timed_out" if timed_out else "completed" if result.success else "failed")
+
         # Outside the execution span so delivery is its sibling, not its child.
         await self._complete_execution(batch_id, result, agent_name)
         return result
@@ -167,7 +180,7 @@ class ExecutionBatchManager:
 
         dispatch_payload: Optional[str] = None
         result_ids: List[str] = []
-        outcome = "completed"
+        turn_ids: List[Optional[str]] = []
 
         async with self._batch_lock:
             state = self._batch_state
@@ -182,10 +195,7 @@ class ExecutionBatchManager:
                 dispatch_payload = self._format_batch_payload(state.results)
                 agent_names = [entry.agent_name for entry in state.results]
                 result_ids = [entry.result_id for entry in state.results]
-                if any(entry.error == "Timeout" for entry in state.results):
-                    outcome = "timed_out"
-                elif not all(entry.success for entry in state.results):
-                    outcome = "failed"
+                turn_ids = [entry.turn_id for entry in state.results]
                 logger.info(f"Execution batch completed: {', '.join(agent_names)}")
                 self._batch_state = None
 
@@ -200,7 +210,7 @@ class ExecutionBatchManager:
                     "times_dispatched": record_dispatch(result_ids),
                 },
             ):
-                await self._dispatch_to_interaction_agent(dispatch_payload, result_ids, outcome)
+                await self._dispatch_to_interaction_agent(dispatch_payload, result_ids, turn_ids)
 
     # Return list of currently pending execution requests for monitoring purposes
     def get_pending_executions(self) -> List[Dict[str, str]]:
@@ -237,7 +247,9 @@ class ExecutionBatchManager:
         return "\n".join(entries)
 
     # Forward combined execution results to interaction agent for user response generation
-    async def _dispatch_to_interaction_agent(self, payload: str, result_ids: List[str], outcome: str) -> None:
+    async def _dispatch_to_interaction_agent(
+        self, payload: str, result_ids: List[str], turn_ids: List[Optional[str]]
+    ) -> None:
         """Send the aggregated execution summary to the interaction agent."""
 
         from ..interaction_agent.runtime import InteractionAgentRuntime
@@ -246,8 +258,8 @@ class ExecutionBatchManager:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            asyncio.run(runtime.handle_agent_message(payload, result_ids=result_ids, outcome=outcome))
+            asyncio.run(runtime.handle_agent_message(payload, result_ids=result_ids, turn_ids=turn_ids))
             return
 
         # create_task copies the current context, so the run nests under deliver-results.
-        loop.create_task(runtime.handle_agent_message(payload, result_ids=result_ids, outcome=outcome))
+        loop.create_task(runtime.handle_agent_message(payload, result_ids=result_ids, turn_ids=turn_ids))
