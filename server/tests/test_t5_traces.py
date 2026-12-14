@@ -2,11 +2,13 @@
 
 import argparse
 import asyncio
+import csv
 import json
 import os
 
 import pytest
 
+from server import observability
 from server.config import get_settings
 from server.openrouter_client import client as llm_client
 from server.services.execution import roster
@@ -80,3 +82,12 @@ def test_a_failure_shows_the_query_its_owner_and_the_choice(run_query):
     assert "What's the PNR for my trip south next week?" in routing.attributes["langfuse.observation.input"]
     assert json.loads(routing.attributes["langfuse.observation.output"]) == {
         "should_pick": "Flight to Bangalore", "picked": "Trip south PNR lookup", "outcome": "duplicate"}
+
+
+def test_results_are_unaffected_when_langfuse_cannot_start(run_query, tmp_path):
+    observability.set_langfuse_client(observability._NoopLangfuse())
+
+    run_query("Q18", "Flight to Bangalore")
+
+    [row] = csv.DictReader((tmp_path / "t5.csv").open(encoding="utf-8"))
+    assert (row["outcome"], row["error"]) == ("correct", "")

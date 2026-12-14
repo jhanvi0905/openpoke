@@ -77,15 +77,16 @@ def score(query: dict, names: list[str], known: set[str]) -> str:
 
 
 def send_scores(routing, row: dict) -> None:
-    """Put the verdict on the trace. The query text is synthetic, so it is safe to send."""
+    """Put the verdict on the trace, so charts can average it and a failure explains itself."""
     verdict = {"should_pick": row["owner"] or "a new agent", "picked": row["chosen"], "outcome": row["outcome"]}
     routing.update(output=verdict)
+    trace_id = getattr(routing, "trace_id", None)  # absent when Langfuse could not start
     for name, value in {
         "routing_correct": row["outcome"] == "correct",
         "duplicate_agent": row["outcome"] == "duplicate",
         "active_agents_count": row["agents_listed"],
     }.items():
-        get_langfuse().create_score(name=name, value=float(value), data_type="NUMERIC", trace_id=routing.trace_id)
+        get_langfuse().create_score(name=name, value=float(value), data_type="NUMERIC", trace_id=trace_id)
 
 
 async def route(query: dict, messages: list, n: int, cache_key: str, known: set[str], gate: asyncio.Semaphore) -> dict:
@@ -98,6 +99,7 @@ async def route(query: dict, messages: list, n: int, cache_key: str, known: set[
     async with gate:
         try:
             tags = ("t5", f"arm:{get_settings().variant}", f"world:{n}", f"kind:{query['kind']}")
+            # The query is synthetic, so its text is sent even when content capture is off.
             with (new_trace("t5-routing", *tags, metadata={"step_id": query["id"]}),
                   traced_observation("t5.routing", input=query["text"]) as routing):
                 while row["calls"] < MAX_CALLS and not names:
