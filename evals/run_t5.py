@@ -27,7 +27,7 @@ from server.agents.interaction_agent.tools import get_tool_schemas  # noqa: E402
 from server.config import get_settings  # noqa: E402
 from server.observability import flush_tracing, get_langfuse, new_trace, traced_observation  # noqa: E402
 from server.openrouter_client import OpenRouterError, request_chat_completion  # noqa: E402
-from server.services.execution import roster  # noqa: E402
+from server.services.execution import log_store, roster  # noqa: E402
 from server.services.execution.log_store import agent_slug  # noqa: E402
 
 MAX_CALLS = 3
@@ -137,6 +137,7 @@ async def main(args: argparse.Namespace) -> None:
             world = Path(WORK_DIR) / f"{n}-{repeat}"
             known = {agent_slug(name) for name in make_world(n, world, seed=repeat)}
             roster._agent_roster = roster.AgentRoster(world / "execution_agents" / "roster.json")
+            log_store._execution_agent_logs = log_store.ExecutionAgentLogStore(world / "execution_agents")
             prompts = [prepare_message_with_history(query["text"], "") for query in queries]
             results = await asyncio.gather(*(
                 route(query, prompt, n, f"t5-{args.arm}-{n}-{repeat}", known, gate)

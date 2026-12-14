@@ -11,7 +11,7 @@ import pytest
 from server import observability
 from server.config import get_settings
 from server.openrouter_client import client as llm_client
-from server.services.execution import roster
+from server.services.execution import get_execution_agent_logs, log_store, roster
 from test_tracing import exporter  # noqa: F401  (in-memory Langfuse client)
 
 TRACE_TAGS, TRACE_NAME = "langfuse.trace.tags", "langfuse.trace.name"
@@ -30,6 +30,7 @@ def run_query(exporter, monkeypatch, tmp_path):  # noqa: F811
     for name in ("variant", "repeat", "seed"):  # the run overwrites these; put them back afterwards
         monkeypatch.setattr(settings, name, getattr(settings, name))
     monkeypatch.setattr(roster, "_agent_roster", roster._agent_roster)
+    monkeypatch.setattr(log_store, "_execution_agent_logs", log_store._execution_agent_logs)
 
     def run(query_id, agent, size=100):
         replies = iter([("send_message_to_user", {"message": "On it."}),
@@ -91,3 +92,10 @@ def test_results_are_unaffected_when_langfuse_cannot_start(run_query, tmp_path):
 
     [row] = csv.DictReader((tmp_path / "t5.csv").open(encoding="utf-8"))
     assert (row["outcome"], row["error"]) == ("correct", "")
+
+
+def test_the_router_prompt_can_use_what_each_agent_has_done(run_query):
+    """A prompt that shows agents' tasks must find them, or T5 would score it on blanks."""
+    run_query("Q18", "Flight to Bangalore")
+
+    assert "Bangalore flight" in get_execution_agent_logs().load_transcript("Flight to Bangalore")
