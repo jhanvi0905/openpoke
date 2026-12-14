@@ -1,0 +1,10 @@
+# evals/gates.yaml (committed in tag `baseline`, before any result)
+K: {relevant: 5, recent: 5}
+queries: evals/routing_queries.yaml   # 20 old-owner (half paraphrased) + 3-5 no-owner
+deterministic:   # baseline fails on size; fix must pass
+  T1: {growth_ratio_n50_over_n5_max: 1.05, current_request_duplicated: false}
+  T2: {recall_at_10_min: 0.90, rendered_max: 10, list_tokens_at_1000_max_ratio_vs_baseline: 0.10, edited_agent_found: true, variants_to_entries: 1, legacy_and_duplicate_rosters_load: true}
+  sprawl: {entries_equal_distinct_slugs: true, logs_equal_entries: true}
+live:            # T5, 100 and 1000 agents, 3 repeats per arm
+  T5: {accuracy: ">= baseline", duplicate_rate: "<= baseline", active_agents_max: 10}
+report_only: [router_prompt_tokens, execution_prompt_tokens]
