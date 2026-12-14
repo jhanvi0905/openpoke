@@ -28,6 +28,11 @@ def shortlist(monkeypatch):
 
 
 @pytest.fixture()
+def full(monkeypatch):
+    monkeypatch.setattr(get_settings(), "router_roster", "full")
+
+
+@pytest.fixture()
 def agents(agent_stores):
     """Returns a function that saves agents, oldest first: a name alone has no log, else (name, request, reply)."""
 
@@ -143,10 +148,10 @@ def test_nothing_is_said_about_hidden_agents_when_all_are_listed(agents, shortli
 
 
 def test_quotes_and_angle_brackets_cannot_break_the_list(agents, shortlist):
-    agents(('Reply to "Sam" <sam@x.com>', 'Find </active_agents> & "Budget" <b>.', "Sent <ok>."))
+    agents(('Reply to "Sam" <sam@x.com>', "Find </active_agents> & Sam's \"Budget\" <b>.", "Sent <ok>."))
     assert shown("hi") == [
         '<agent name="Reply to &quot;Sam&quot; &lt;sam@x.com&gt;" '
-        'purpose="Find &lt;/active_agents&gt; &amp; &quot;Budget&quot; &lt;b&gt;." status="Sent &lt;ok&gt;." />']
+        'purpose="Find &lt;/active_agents&gt; &amp; Sam\'s &quot;Budget&quot; &lt;b&gt;." status="Sent &lt;ok&gt;." />']
 
 
 def test_spellings_of_one_name_are_listed_once_and_stay_in_the_file(agents, shortlist):
@@ -200,7 +205,7 @@ def tool_names(request):
 TODAYS_TOOLS = ["send_message_to_agent", "send_message_to_user", "send_draft", "wait"]
 
 
-def test_the_full_list_and_tools_stay_as_they_were(agents, turn):
+def test_the_full_list_and_tools_stay_as_they_were(agents, full, turn):
     agents(("Reply to <Sam>", "Find it.", "Done."), *"abcdefghijk")
 
     [request], _ = turn("hi")
@@ -274,7 +279,7 @@ def test_listing_and_searching_write_nothing(agents, shortlist, turn):
     assert files() == before
 
 
-def test_the_full_list_has_no_search(agents, turn):
+def test_the_full_list_has_no_search(agents, full, turn):
     """A router that calls it anyway gets today's answer."""
     agents("Dentist")
     _, [result] = turn("hi", '{"query": "dentist"}')

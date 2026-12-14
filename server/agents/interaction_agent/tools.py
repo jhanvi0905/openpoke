@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from ...config import get_settings
 from ...logging_config import logger
@@ -316,3 +316,47 @@ def handle_tool_call(name: str, arguments: Any, tool_call_id: Optional[str] = No
     except Exception as exc:  # pragma: no cover - defensive
         logger.error("tool call failed", extra={"tool": name, "error": str(exc)})
         return ToolResult(success=False, payload={"error": "Failed to execute"})
+
+
+# Parse and validate tool arguments from various formats (dict, JSON string, etc.)
+def parse_tool_arguments(raw_arguments: Any) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Convert tool arguments into a dictionary, reporting errors."""
+
+    if raw_arguments is None:
+        return {}, None
+
+    if isinstance(raw_arguments, dict):
+        return raw_arguments, None
+
+    if isinstance(raw_arguments, str):
+        if not raw_arguments.strip():
+            return {}, None
+        try:
+            parsed = json.loads(raw_arguments)
+        except json.JSONDecodeError as exc:
+            return {}, f"invalid json: {exc}"
+        if isinstance(parsed, dict):
+            return parsed, None
+        return {}, "decoded arguments were not an object"
+
+    return {}, f"unsupported argument type: {type(raw_arguments).__name__}"
+
+
+# Format tool execution results into JSON for LLM consumption
+def format_tool_result(name: str, arguments: Dict[str, Any], result: ToolResult) -> str:
+    """Render a tool execution result back to the LLM."""
+
+    payload: Dict[str, Any] = {
+        "tool": name,
+        "status": "success" if result.success else "error",
+        "arguments": {key: value for key, value in arguments.items() if key != "__invalid_arguments__"},
+    }
+
+    if result.payload is not None:
+        key = "result" if result.success else "error"
+        payload[key] = result.payload
+
+    try:
+        return json.dumps(payload, default=str)
+    except TypeError:
+        return repr(payload)

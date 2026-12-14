@@ -90,8 +90,13 @@ def _render_shortlist(latest_text: str) -> ActiveAgents:
 
 def _render_card(card: AgentCard) -> str:
     fields = {"name": card.name, "purpose": card.purpose, "status": card.status}
-    attributes = " ".join(f'{key}="{escape(value, quote=True)}"' for key, value in fields.items() if value)
+    attributes = " ".join(f'{key}="{_escape_attribute(value)}"' for key, value in fields.items() if value)
     return f"<agent {attributes} />"
+
+
+def _escape_attribute(value: str) -> str:
+    """Leaves apostrophes alone: they are safe inside double quotes, and escaping them makes the list a tenth longer."""
+    return escape(value, quote=False).replace('"', "&quot;")
 
 
 # Wrap the current message in appropriate XML tags based on sender type

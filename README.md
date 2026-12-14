@@ -35,6 +35,10 @@ OpenPoke is a simplified, open-source take on [Interaction Company’s](https://
    - Create an API key
    - Set up Gmail integration and get your auth config ID
    - Replace `your_composio_api_key_here` and `your_gmail_auth_config_id_here` in `.env`
+   
+   **Agent list (Optional)**
+   - `ROUTER_ROSTER=full` (default) shows the interaction agent the name of every agent
+   - `ROUTER_ROSTER=shortlist` shows at most 10, the best matches for the message and the newest, and lets it search for the rest
 4. **(Required) Create and activate a Python 3.11+ virtualenv:**
    ```bash
    # Ensure you're using Python 3.11+
