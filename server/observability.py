@@ -25,7 +25,7 @@ import subprocess
 import threading
 import uuid
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Union
@@ -212,20 +212,52 @@ def returned_error(result: Any) -> Any:
 
 
 @contextmanager
+def tracing_only() -> Iterator[None]:
+    """Run code that only serves the trace: if it fails, log that and carry on."""
+
+    try:
+        yield
+    except Exception as exc:
+        logger.warning(f"Tracing failed; carrying on without it: {type(exc).__name__}: {exc}")
+
+
+class _SafeObservation:
+    """An observation whose ``update`` cannot break the work it describes."""
+
+    def __init__(self, observation: Any) -> None:
+        self._observation = observation
+
+    def update(self, **fields: Any) -> "_SafeObservation":
+        with tracing_only():
+            self._observation.update(**fields)
+        return self
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._observation, name)
+
+
+@contextmanager
 def traced_observation(name: str, as_type: str = "span", **kwargs: Any) -> Iterator[Any]:
     """Open a Langfuse observation that records failures without leaking their text.
 
     Exceptions are re-raised after the span has closed: letting one pass through
     the span makes OpenTelemetry attach its full message and stack trace.
+    A span that cannot be opened, updated or closed never stops the block.
     """
 
     failure: Optional[BaseException] = None
-    with get_langfuse().start_as_current_observation(name=name, as_type=as_type, **kwargs) as observation:
-        try:
-            yield observation
-        except BaseException as exc:
-            failure = exc
-            observation.update(**error_fields(exc))
+    observation: Any = _SafeObservation(_NoopObservation())
+    span = ExitStack()
+    with tracing_only():
+        opened = span.enter_context(get_langfuse().start_as_current_observation(name=name, as_type=as_type, **kwargs))
+        observation = _SafeObservation(opened)
+    try:
+        yield observation
+    except BaseException as exc:
+        failure = exc
+        observation.update(**error_fields(exc))
+    with tracing_only():
+        span.close()
     if failure is not None:
         raise failure
 
@@ -386,13 +418,14 @@ def end_turn_work(turn_ids: Iterable[Optional[str]]) -> None:
             continue
         turn["running"] -= 1
         if turn["running"] == 0:
-            get_langfuse().create_score(
-                name="turn_outcome",
-                value=turn["outcome"],
-                data_type="CATEGORICAL",
-                trace_id=turn_id,
-                score_id=f"{turn_id}:turn_outcome",  # a second write replaces the first
-            )
+            with tracing_only():
+                get_langfuse().create_score(
+                    name="turn_outcome",
+                    value=turn["outcome"],
+                    data_type="CATEGORICAL",
+                    trace_id=turn_id,
+                    score_id=f"{turn_id}:turn_outcome",  # a second write replaces the first
+                )
 
 
 @contextmanager
@@ -514,5 +547,6 @@ __all__ = [
     "start_turn_work",
     "trace_labels",
     "traced_observation",
+    "tracing_only",
     "usage_from_response",
 ]

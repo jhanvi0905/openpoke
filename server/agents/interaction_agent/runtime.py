@@ -11,7 +11,16 @@ from .agent import (
     prepare_message_with_history,
     render_active_agents,
 )
-from .tools import ToolResult, format_tool_result, get_tool_schemas, handle_tool_call, parse_tool_arguments
+from .tools import (
+    ToolResult,
+    chosen_agent_seen,
+    describe_search,
+    format_tool_result,
+    get_tool_schemas,
+    handle_tool_call,
+    parse_tool_arguments,
+    search_is_offered,
+)
 from ...config import get_settings
 from ...services.conversation import get_conversation_log, get_working_memory_log
 from ...openrouter_client import request_chat_completion
@@ -30,6 +39,7 @@ from ...observability import (
     record_turn_outcome,
     trace_labels,
     traced_observation,
+    tracing_only,
 )
 from ...services.execution import get_agent_roster
 from ...trace_ids import participants_in
@@ -63,6 +73,10 @@ class _LoopSummary:
     tool_names: List[str] = field(default_factory=list)
     execution_agents: Set[str] = field(default_factory=set)
     dispatches: List[Dict[str, Any]] = field(default_factory=list)
+    searches: List[Dict[str, Any]] = field(default_factory=list)
+    agents_listed: List[str] = field(default_factory=list)
+    # By searches whose results the model has read, so not those in the reply being handled.
+    agents_found: List[str] = field(default_factory=list)
     llm_calls: int = 0
     drafts_shown: int = 0
     plain_replies: int = 0
@@ -156,24 +170,28 @@ class InteractionAgentRuntime:
         ) as span, assistant_pass(turn_ids) as scored_turns:
             roster_text, names_shown = render_active_agents(text)  # reloads roster.json
             roster_names = get_agent_roster().get_agents()
-            span.update(
-                metadata={
-                    "trigger": message_type,
-                    "roster_size": len(roster_names),
-                    "roster_names_shown": names_shown,
-                    "roster_tokens_est": estimate_tokens(roster_text),
-                    "prompt_version": PROMPT_VERSION,
-                    "result_ids": result_ids or [],
-                    "result_dispatch_counts": dispatch_counts(result_ids or []),
-                    "flags": {
-                        "trace_content": capture_content(),
-                        "summarization": self.settings.summarization_enabled,
-                    },
-                }
-            )
+            with tracing_only():
+                span.update(
+                    metadata={
+                        "trigger": message_type,
+                        "router_roster": self.settings.router_roster,
+                        "roster_size": len(roster_names),
+                        "roster_names_shown": names_shown,
+                        "roster_tokens_est": estimate_tokens(roster_text),
+                        "prompt_version": PROMPT_VERSION,
+                        "result_ids": result_ids or [],
+                        "result_dispatch_counts": dispatch_counts(result_ids or []),
+                        "flags": {
+                            "trace_content": capture_content(),
+                            "summarization": self.settings.summarization_enabled,
+                        },
+                    }
+                )
 
             # Filled in as the run progresses, so a failed run keeps its metrics.
-            summary = _LoopSummary(roster_rendered=len(names_shown), roster_chars=len(roster_text))
+            summary = _LoopSummary(
+                agents_listed=names_shown, roster_rendered=len(names_shown), roster_chars=len(roster_text)
+            )
             result, prompt_tokens_est = await self._process(
                 text, system_prompt, message_type, roster_text, summary
             )
@@ -181,24 +199,27 @@ class InteractionAgentRuntime:
             reply = "\n\n".join(summary.user_messages) or result.response
             if not reply and summary.drafts_shown:
                 reply = "(email draft shown to the user)"
-            span.update(
-                output=(reply if is_user else content_if_enabled(reply)) or None,
-                metadata={
-                    "prompt_tokens_est": prompt_tokens_est,
-                    "llm_calls": summary.llm_calls,
-                    "tools_called": summary.tool_names,
-                    "dispatches": summary.dispatches,
-                    # Everything the user saw: messages, drafts and plain-text replies.
-                    "user_messages_sent": (
-                        len(summary.user_messages) + summary.drafts_shown + summary.plain_replies
-                    ),
-                    "drafts_shown": summary.drafts_shown,
-                    "flag_possible_duplicate": any(
-                        d.get("flag_possible_duplicate") for d in summary.dispatches
-                    ),
-                },
-                **error_fields(result.error),
-            )
+            with tracing_only():
+                span.update(
+                    output=(reply if is_user else content_if_enabled(reply)) or None,
+                    metadata={
+                        "prompt_tokens_est": prompt_tokens_est,
+                        "llm_calls": summary.llm_calls,
+                        "tools_called": summary.tool_names,
+                        "dispatches": summary.dispatches,
+                        "search_count": len(summary.searches),
+                        "searches": summary.searches,
+                        # Everything the user saw: messages, drafts and plain-text replies.
+                        "user_messages_sent": (
+                            len(summary.user_messages) + summary.drafts_shown + summary.plain_replies
+                        ),
+                        "drafts_shown": summary.drafts_shown,
+                        "flag_possible_duplicate": any(
+                            d.get("flag_possible_duplicate") for d in summary.dispatches
+                        ),
+                    },
+                    **error_fields(result.error),
+                )
             # The root closes before the agents it started, so how the turn ended goes on
             # the trace as a score, once nothing is left running. No score: never finished.
             if not result.success:
@@ -267,6 +288,7 @@ class InteractionAgentRuntime:
 
         for iteration in range(self.MAX_TOOL_ITERATIONS):
             summary.llm_calls += 1
+            summary.agents_found = [name for search in summary.searches for name in search["agents_found"]]
             response = await self._make_llm_call(system_prompt, messages)
             assistant_message = self._extract_assistant_message(response)
 
@@ -410,24 +432,45 @@ class InteractionAgentRuntime:
             input=content_if_enabled(tool_call.arguments),
         ) as observation:
             result = self._run_tool(tool_call)
+            with tracing_only():
+                self._note_routing(tool_call, result, summary, routing)
             error = None
             if not result.success:
                 payload = result.payload
                 error = (payload.get("error") if isinstance(payload, dict) else None) or "Tool failed"
-            observation.update(
-                output=content_if_enabled(result.payload),
-                metadata={
-                    "status": "success" if result.success else "failed",
-                    "success": result.success,
-                    "tool_call_id": tool_call.identifier,
-                    "participants": participants_in(tool_call.arguments),
-                    **payload_sizes(tool_call.arguments, result.payload),
-                    **routing,
-                    **(result.trace_info or {}),
-                },
-                **error_fields(error),
-            )
+            with tracing_only():
+                observation.update(
+                    output=content_if_enabled(result.payload),
+                    metadata={
+                        "status": "success" if result.success else "failed",
+                        "success": result.success,
+                        "tool_call_id": tool_call.identifier,
+                        "participants": participants_in(tool_call.arguments),
+                        **payload_sizes(tool_call.arguments, result.payload),
+                        **routing,
+                        **(result.trace_info or {}),
+                    },
+                    **error_fields(error),
+                )
             return result
+
+    # Tracing only: add what a search found, or whether the chosen agent had been shown
+    def _note_routing(
+        self, tool_call: _ToolCall, result: ToolResult, summary: _LoopSummary, routing: Dict[str, Any]
+    ) -> None:
+        if tool_call.name == "search_agents" and search_is_offered():
+            search = describe_search(result)
+            routing.update(search)
+            if capture_content():  # the router writes the query from the user's message
+                search = {"query": tool_call.arguments.get("query"), **search}
+            summary.searches.append(search)
+        elif tool_call.name == "send_message_to_agent" and result.trace_info:
+            created = [d["resolved_agent"] for d in summary.dispatches if d["decision"] == "create"]
+            result.trace_info["chosen_agent_seen"] = chosen_agent_seen(
+                result.trace_info["resolved_agent"],
+                result.trace_info["decision"] == "create",
+                listed=summary.agents_listed, found=summary.agents_found, created=created,
+            )
 
     # Execute tool calls with error handling and logging, returning standardized results
     def _run_tool(self, tool_call: _ToolCall) -> ToolResult:

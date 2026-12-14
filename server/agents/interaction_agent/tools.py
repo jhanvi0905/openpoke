@@ -4,13 +4,19 @@ import asyncio
 import json
 import time
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterable, Optional, Tuple
 
 from ...config import get_settings
 from ...logging_config import logger
-from ...observability import estimate_tokens, start_turn_work
+from ...observability import estimate_tokens, start_turn_work, tracing_only
 from ...services.conversation import get_conversation_log
-from ...services.execution import find_similar_name, get_agent_roster, get_execution_agent_logs, search_cards
+from ...services.execution import (
+    agent_slug,
+    find_similar_name,
+    get_agent_roster,
+    get_execution_agent_logs,
+    search_cards,
+)
 from ...trace_ids import ids_in_text
 from ..execution_agent.batch_manager import ExecutionBatchManager
 
@@ -140,6 +146,8 @@ def send_message_to_agent(
     agent_name: str, instructions: str, *, tool_call_id: Optional[str] = None
 ) -> ToolResult:
     """Send instructions to an execution agent (``tool_call_id`` is only traced)."""
+    if not isinstance(instructions, str):
+        raise TypeError("instructions must be text")  # the router is told, and can correct it
     roster = get_agent_roster()
     roster.load()
     existing_agents = roster.get_agents()
@@ -149,20 +157,22 @@ def send_message_to_agent(
     agent_name = requested_name if is_new else stored_name  # everything below uses the stored spelling
 
     logs = get_execution_agent_logs()
-    similar_name = find_similar_name(agent_name, existing_agents) if is_new else None
-    trace_info: Dict[str, Any] = {
-        "tool_call_id": tool_call_id,
-        "requested_name": requested_name,
-        "resolved_agent": agent_name,
-        "decision": "create" if is_new else "reuse",
-        "roster_size": len(existing_agents),
-        # 1-based place in the whole roster; None for a new agent.
-        "roster_position": None if is_new else existing_agents.index(agent_name) + 1,
-        "flag_possible_duplicate": similar_name is not None,
-        "similar_existing_name": similar_name,
-        "ids_passed": ids_in_text(instructions),
-        "instructions_tokens_est": estimate_tokens(instructions),
-    }
+    trace_info: Optional[Dict[str, Any]] = None
+    with tracing_only():
+        similar_name = find_similar_name(agent_name, existing_agents) if is_new else None
+        trace_info = {
+            "tool_call_id": tool_call_id,
+            "requested_name": requested_name,
+            "resolved_agent": agent_name,
+            "decision": "create" if is_new else "reuse",
+            "roster_size": len(existing_agents),
+            # 1-based place in the whole roster; None for a new agent.
+            "roster_position": None if is_new else existing_agents.index(agent_name) + 1,
+            "flag_possible_duplicate": similar_name is not None,
+            "similar_existing_name": similar_name,
+            "ids_passed": ids_in_text(instructions),
+            "instructions_tokens_est": estimate_tokens(instructions),
+        }
     run_info = {
         "tool_call_id": tool_call_id,
         "is_new_agent": is_new,
@@ -275,14 +285,35 @@ def search_agents(query: str) -> ToolResult:
     return ToolResult(success=True, payload={"agents": [asdict(card) for card in search_cards(query)]})
 
 
-def _search_is_offered() -> bool:
+# Tracing only: what a search found, told apart from one that failed
+def describe_search(result: ToolResult) -> Dict[str, Any]:
+    """Names only: an agent's purpose and status are private text, and so is the query."""
+    found = [agent["name"] for agent in result.payload["agents"]] if result.success else []
+    return {"success": result.success, "agents_found": found}
+
+
+# Tracing only: how the router could know the agent it chose
+def chosen_agent_seen(
+    agent_name: str, is_new: bool, *, listed: Iterable[str], found: Iterable[str], created: Iterable[str]
+) -> str:
+    """``listed``, ``found`` by a search and ``created`` are the names the router had seen when it chose."""
+    if is_new:
+        return "new_agent"
+    slug = agent_slug(agent_name)  # the router may spell a name its own way
+    for seen, names in (("listed", listed), ("found_by_search", found), ("created_this_turn", created)):
+        if slug in map(agent_slug, names):
+            return seen
+    return "never_shown"
+
+
+def search_is_offered() -> bool:
     return get_settings().router_roster == "shortlist"
 
 
 # Return predefined tool schemas for LLM function calling
 def get_tool_schemas():
     """Return OpenAI-compatible tool schemas."""
-    return [*TOOL_SCHEMAS, SEARCH_AGENTS_SCHEMA] if _search_is_offered() else TOOL_SCHEMAS
+    return [*TOOL_SCHEMAS, SEARCH_AGENTS_SCHEMA] if search_is_offered() else TOOL_SCHEMAS
 
 
 # Route tool calls to appropriate handlers with argument validation and error handling
@@ -304,7 +335,7 @@ def handle_tool_call(name: str, arguments: Any, tool_call_id: Optional[str] = No
             return send_draft(**args)
         if name == "wait":
             return wait(**args)
-        if name == "search_agents" and _search_is_offered():
+        if name == "search_agents" and search_is_offered():
             return search_agents(**args)
 
         logger.warning("unexpected tool", extra={"tool": name})
