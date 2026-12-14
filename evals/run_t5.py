@@ -32,10 +32,13 @@ os.environ.update(OPENPOKE_DATA_DIR=WORK_DIR, OPENROUTER_BASE_URL="https://api.m
 from evals.roster_gen import EVALS_DIR, make_world  # noqa: E402
 from server.agents.interaction_agent.agent import build_system_prompt, prepare_message_with_history  # noqa: E402
 from server.agents.interaction_agent.tools import (  # noqa: E402
-    ToolResult, format_tool_result, get_tool_schemas, handle_tool_call, parse_tool_arguments,
+    ToolResult, chosen_agent_seen, describe_search, format_tool_result, get_tool_schemas, handle_tool_call,
+    parse_tool_arguments,
 )
 from server.config import get_settings  # noqa: E402
-from server.observability import flush_tracing, get_langfuse, new_trace, traced_observation  # noqa: E402
+from server.observability import (  # noqa: E402
+    estimate_tokens, flush_tracing, get_langfuse, new_trace, traced_observation, tracing_only,
+)
 from server.openrouter_client import OpenRouterError, request_chat_completion  # noqa: E402
 from server.services.execution import log_store, roster  # noqa: E402
 from server.services.execution.log_store import agent_slug  # noqa: E402
@@ -78,13 +81,26 @@ def dispatched(calls: list) -> list[str]:
     return names
 
 
-def run_search(call: dict) -> tuple[str, list[str], str]:
-    """Run the app's search tool: the query, the agents it found, and what the app would tell the router."""
+def run_search(call: dict) -> tuple[dict, str]:
+    """Run the app's search tool: the query with what it found, and what the app would tell the router."""
     arguments, error = parse_tool_arguments(call["function"].get("arguments"))
     result = (ToolResult(success=False, payload={"error": error}) if error
               else handle_tool_call("search_agents", arguments, call["id"]))
-    found = [agent["name"] for agent in result.payload["agents"]] if result.success else []
-    return str(arguments.get("query") or "(no query)"), found, format_tool_result("search_agents", arguments, result)
+    search = {"query": str(arguments.get("query") or "(no query)"), **describe_search(result)}
+    return search, format_tool_result("search_agents", arguments, result)
+
+
+def describe_dispatches(names: list[str], known: set[str], listed: list[str], found: list[str]) -> list[dict]:
+    """Each choice in the app's trace fields. ``listed`` and ``found`` are what the router had seen by then."""
+    dispatches, created = [], []
+    for name in filter(None, names):  # the app rejects a call without a name
+        is_new = agent_slug(name) not in known | {agent_slug(new) for new in created}
+        seen = chosen_agent_seen(name, is_new, listed=listed, found=found, created=created)
+        if is_new:
+            created.append(name)
+        dispatches.append({"requested_name": name, "decision": "create" if is_new else "reuse",
+                           "chosen_agent_seen": seen})
+    return dispatches
 
 
 def score(query: dict, names: list[str], known: set[str]) -> str:
@@ -110,26 +126,33 @@ def send_scores(routing, row: dict) -> None:
         "duplicate_agent": row["outcome"] == "duplicate",
         "active_agents_count": row["agents_listed"],
     }.items():
-        get_langfuse().create_score(name=name, value=float(value), data_type="NUMERIC", trace_id=trace_id)
+        with tracing_only():
+            get_langfuse().create_score(name=name, value=float(value), data_type="NUMERIC", trace_id=trace_id)
 
 
 async def route(query: dict, messages: list, n: int, cache_key: str, known: set[str], gate: asyncio.Semaphore) -> dict:
     """Run one query, as one trace, until the router's first dispatch."""
     listed = re.search(r"<active_agents>\n(.*?)\n</active_agents>", messages[0]["content"], re.S).group(1)
-    listed_slugs = {agent_slug(unescape(name)) for name in re.findall(r'<agent name="([^"]*)"', listed)}
+    listed_names = [unescape(name) for name in re.findall(r'<agent name="([^"]*)"', listed)]
+    listed_slugs = {agent_slug(name) for name in listed_names}
     owner = query["owner"] and agent_slug(query["owner"])
     row = {"id": query["id"], "kind": query["kind"], "owner": query["owner"] or "", "chosen": "", "outcome": "error",
            "all_dispatched": "", "searches": "", "owner_listed": owner in listed_slugs if owner else "",
            "owner_found": "", "calls": 0, "agents_listed": listed.count("<agent "), "list_chars": len(listed),
            "prompt_tokens": "", "cached_tokens": "", "model_returned": "", "error": ""}
     can_search = get_settings().router_roster == "shortlist"
-    messages, names, searches, found = list(messages), [], [], set()
+    messages, names, searches, found, dispatches = list(messages), [], [], [], []
     async with gate:
         try:
-            tags = ("t5", f"arm:{get_settings().variant}", f"world:{n}", f"kind:{query['kind']}")
+            mode = get_settings().router_roster
+            tags = ("t5", f"arm:{get_settings().variant}", f"roster:{mode}", f"world:{n}", f"kind:{query['kind']}")
             # The query is synthetic, so its text is sent even when content capture is off.
             with (new_trace("t5-routing", *tags, metadata={"step_id": query["id"]}),
                   traced_observation("t5.routing", input=query["text"]) as routing):
+                with tracing_only():
+                    routing.update(metadata={
+                        "router_roster": mode, "roster_size": len(known), "roster_names_shown": listed_names,
+                        "roster_tokens_est": estimate_tokens(listed)})
                 while row["calls"] < MAX_CALLS + bool(searches) and not names:
                     response = await ask(messages, cache_key)
                     row["calls"] += 1
@@ -141,19 +164,26 @@ async def route(query: dict, messages: list, n: int, cache_key: str, known: set[
                     message = response["choices"][0]["message"]
                     calls = message.get("tool_calls") or []
                     names = dispatched(calls)
+                    with tracing_only():  # before this reply's own searches run: it was written without them
+                        dispatches = describe_dispatches(names, known, listed_names, found)
                     if not calls:
                         break
                     messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
                     for call in calls:
                         result = '{"status": "delivered"}'
                         if can_search and call["function"]["name"] == "search_agents":
-                            text, hits, result = run_search(call)
-                            searches.append(text)
-                            found |= {agent_slug(name) for name in hits}
+                            search, result = run_search(call)
+                            searches.append(search)
+                            found += search["agents_found"]
                         messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
                 row.update(outcome=score(query, names, known), chosen=names[0] if names else "",
-                           all_dispatched=" | ".join(names), searches=" || ".join(searches),
-                           owner_found=owner in found if owner and searches else "")
+                           all_dispatched=" | ".join(names), searches=" || ".join(search["query"] for search in searches),
+                           owner_found=owner in map(agent_slug, found) if owner and searches else "")
+                with tracing_only():
+                    # The first choice, the one that is scored, also goes at the top, where charts can filter on it.
+                    first = dispatches[0] if dispatches and names[0] else {}
+                    routing.update(metadata={
+                        "search_count": len(searches), "searches": searches, "dispatches": dispatches, **first})
                 send_scores(routing, row)
         except Exception as exc:  # keep the other rows; an error is reported, never scored
             row["error"] = f"{type(exc).__name__}: {exc}"[:300]
