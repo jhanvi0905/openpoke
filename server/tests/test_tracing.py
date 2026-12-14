@@ -1186,7 +1186,7 @@ def test_crash_outside_the_llm_loop_is_scored(exporter, monkeypatch):
     _, client = exporter
     from server.agents.interaction_agent import runtime as interaction_runtime
 
-    def broken_roster():
+    def broken_roster(*_):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(interaction_runtime, "render_active_agents", broken_roster)

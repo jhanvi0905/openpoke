@@ -7,6 +7,8 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field
 
+from .logging_config import logger
+
 
 def _load_env_file() -> None:
     """Load .env from root directory if present."""
@@ -46,6 +48,15 @@ def _env_flag(name: str) -> bool:
     return (os.getenv(name) or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _router_roster() -> str:
+    """How the interaction agent sees the roster: every name, or a short list plus a search tool."""
+    value = (os.getenv("ROUTER_ROSTER") or "full").strip().lower()
+    if value not in {"full", "shortlist"}:
+        logger.warning(f"Unknown ROUTER_ROSTER '{value}'; using 'full'")
+        return "full"
+    return value
+
+
 _INTERACTION_MODEL = os.getenv("OPENPOKE_INTERACTION_MODEL") or "anthropic/claude-sonnet-4"
 # Every other LLM call: execution agents, email search, summaries, importance checks.
 _EXECUTION_MODEL = os.getenv("OPENPOKE_EXECUTION_MODEL") or "anthropic/claude-sonnet-4"
@@ -80,6 +91,9 @@ class Settings(BaseModel):
     block_sends: bool = Field(
         default=(os.getenv("OPENPOKE_BLOCK_SENDS") or "0").strip().lower() not in {"0", "false", "no", "off"}
     )
+
+    # What the interaction agent sees of the agent roster: "full" or "shortlist"
+    router_roster: str = Field(default=_router_roster())
 
     # HTTP behaviour
     cors_allow_origins_raw: str = Field(default=os.getenv("OPENPOKE_CORS_ALLOW_ORIGINS", "*"))

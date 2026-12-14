@@ -155,13 +155,13 @@ class InteractionAgentRuntime:
             input=text if is_user else content_if_enabled(text),
             version=PROMPT_VERSION,
         ) as span, assistant_pass(turn_ids) as scored_turns:
-            roster_text = render_active_agents()  # reloads roster.json
+            roster_text, names_shown = render_active_agents(text)  # reloads roster.json
             roster_names = get_agent_roster().get_agents()
             span.update(
                 metadata={
                     "trigger": message_type,
                     "roster_size": len(roster_names),
-                    "roster_names_shown": roster_names,
+                    "roster_names_shown": names_shown,
                     "roster_tokens_est": estimate_tokens(roster_text),
                     "prompt_version": PROMPT_VERSION,
                     "result_ids": result_ids or [],
@@ -174,7 +174,7 @@ class InteractionAgentRuntime:
             )
 
             # Filled in as the run progresses, so a failed run keeps its metrics.
-            summary = _LoopSummary(roster_rendered=len(roster_names), roster_chars=len(roster_text))
+            summary = _LoopSummary(roster_rendered=len(names_shown), roster_chars=len(roster_text))
             result, prompt_tokens_est = await self._process(
                 text, system_prompt, message_type, roster_text, summary
             )

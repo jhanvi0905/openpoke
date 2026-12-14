@@ -3,13 +3,14 @@
 import asyncio
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Dict, Optional
 
+from ...config import get_settings
 from ...logging_config import logger
 from ...observability import estimate_tokens, start_turn_work
 from ...services.conversation import get_conversation_log
-from ...services.execution import find_similar_name, get_agent_roster, get_execution_agent_logs
+from ...services.execution import find_similar_name, get_agent_roster, get_execution_agent_logs, search_cards
 from ...trace_ids import ids_in_text
 from ..execution_agent.batch_manager import ExecutionBatchManager
 
@@ -111,6 +112,26 @@ TOOL_SCHEMAS = [
     },
 ]
 
+# Offered only with ROUTER_ROSTER=shortlist, where some agents are not in <active_agents>
+SEARCH_AGENTS_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "search_agents",
+        "description": "Search all existing execution agents, including those not shown in <active_agents>. Read-only. If a request may continue earlier work and no listed agent fits, call this before creating a new agent with send_message_to_agent. Returns up to 5 agents with their name, purpose and status.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Keywords for the earlier work, such as people, subjects and places. Include synonyms.",
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+}
+
 _EXECUTION_BATCH_MANAGER = ExecutionBatchManager()
 
 
@@ -135,7 +156,7 @@ def send_message_to_agent(
         "resolved_agent": agent_name,
         "decision": "create" if is_new else "reuse",
         "roster_size": len(existing_agents),
-        # 1-based place in the list the model was shown; None for a new agent.
+        # 1-based place in the whole roster; None for a new agent.
         "roster_position": None if is_new else existing_agents.index(agent_name) + 1,
         "flag_possible_duplicate": similar_name is not None,
         "similar_existing_name": similar_name,
@@ -246,10 +267,22 @@ def wait(reason: str) -> ToolResult:
     )
 
 
+# Look through every agent, for one the short list left out
+def search_agents(query: str) -> ToolResult:
+    """Return the agents that best match ``query``."""
+    if not isinstance(query, str) or not query.strip():
+        return ToolResult(success=False, payload={"error": "query must not be empty"})
+    return ToolResult(success=True, payload={"agents": [asdict(card) for card in search_cards(query)]})
+
+
+def _search_is_offered() -> bool:
+    return get_settings().router_roster == "shortlist"
+
+
 # Return predefined tool schemas for LLM function calling
 def get_tool_schemas():
     """Return OpenAI-compatible tool schemas."""
-    return TOOL_SCHEMAS
+    return [*TOOL_SCHEMAS, SEARCH_AGENTS_SCHEMA] if _search_is_offered() else TOOL_SCHEMAS
 
 
 # Route tool calls to appropriate handlers with argument validation and error handling
@@ -271,6 +304,8 @@ def handle_tool_call(name: str, arguments: Any, tool_call_id: Optional[str] = No
             return send_draft(**args)
         if name == "wait":
             return wait(**args)
+        if name == "search_agents" and _search_is_offered():
+            return search_agents(**args)
 
         logger.warning("unexpected tool", extra={"tool": name})
         return ToolResult(success=False, payload={"error": f"Unknown tool: {name}"})
