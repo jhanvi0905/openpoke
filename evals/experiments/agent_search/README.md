@@ -8,7 +8,7 @@ The router sees the 5 most recent agents and a `search_agents` tool. The router 
 
 - `run.py`: the prototype and its test runner.
 - `results.csv`: all 288 runs (2 options × 2 sizes × 24 queries × 3 repeats).
-- `results_same_item.csv`: the `same-item` runs, once they are made (see below).
+- `results_same_item.csv`: all 144 `same-item` runs (2 sizes × 24 queries × 3 repeats).
 - `summarise.py`: prints the results next to the baseline, against the live targets. "Open" means a missing or errored request could still decide the target.
 
 ## See the results
@@ -37,6 +37,15 @@ For [#7](https://github.com/jhanvi0905/openpoke/issues/7). The router sees the f
 ```
 python -m evals.experiments.agent_search.run --arm same-item --out evals/experiments/agent_search/results_same_item.csv
 ```
+
+Result, 15 December 2026: the rule missed two of the three live targets, so today's rule stays.
+
+| Agents | Existing tasks right (target 58 of 60) | Duplicates (target 0) | N01/N02 wrong (target 2 of 12 in total) |
+|---|---|---|---|
+| 100 | 56 of 60 | 4 | 0 of 6 |
+| 1,000 | 57 of 60 | 2 | 1 of 6 |
+
+Five of the 6 duplicates are Q20, a question about sushi places near Shinjuku that belongs to "Tokyo Restaurant Search".
 
 To run an errored request again, add its size, repeat and ID to the same command, for example `--sizes 1000 --seeds 2 --ids Q07`. The errored row stays in the file, and the summary uses the first answer each request got.
 
