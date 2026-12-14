@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from evals.roster_gen import EVALS_DIR
+from server.agents.interaction_agent.runtime import InteractionAgentRuntime
 from server.config import get_settings
 from test_agent_search_experiment import greet_then_pick, read, router, tool_call  # noqa: F401
 
@@ -95,18 +96,26 @@ def test_a_search_without_a_query_is_told_what_the_app_would_say(run, router, tm
     assert (row["searches"], row["owner_found"]) == ("(no query)", "False")  # not the same as never searching
 
 
-@pytest.mark.parametrize("roster, calls, allowed", [
-    ("full", [GREET], 3),
-    ("shortlist", [GREET], 3),
-    ("shortlist", [GREET, search("flight"), GREET], 4),
-    ("shortlist", [search("flight")], 4),
+@pytest.mark.parametrize("roster, allowed", [
+    ("full", 3),  # as recorded in the baseline
+    ("shortlist", InteractionAgentRuntime.MAX_TOOL_ITERATIONS),
 ])
-def test_a_search_allows_one_more_model_call(run, router, tmp_path, roster, calls, allowed):  # noqa: F811
-    router.reply = script(*calls)
+def test_a_router_that_never_picks_is_stopped(run, router, tmp_path, roster, allowed):  # noqa: F811
+    router.reply = script(GREET)
     sent = run("--arm", "new", "--roster", roster, "--sizes", 100, "--seeds", 1, "--ids", "Q18",
                "--out", tmp_path / "t5.csv")
     [row] = read(tmp_path / "t5.csv")
     assert (len(sent), row["calls"], row["outcome"]) == (allowed, str(allowed), "no_dispatch")
+
+
+@pytest.mark.parametrize("agent, outcome", [(OWNER, "correct"), ("Trip south PNR lookup", "duplicate")])
+def test_a_router_that_searches_twice_still_gets_to_pick(run, router, tmp_path, agent, outcome):  # noqa: F811
+    pick = ("send_message_to_agent", {"agent_name": agent, "instructions": "Go."})
+    router.reply = script(GREET, search("trip south"), search("flight"), GREET, pick)
+    run("--arm", "new", "--roster", "shortlist", "--sizes", 100, "--seeds", 1, "--ids", "Q18",
+        "--out", tmp_path / "t5.csv")
+    [row] = read(tmp_path / "t5.csv")
+    assert (row["calls"], row["outcome"]) == ("5", outcome)
 
 
 def test_the_mode_is_the_apps_unless_a_flag_says_otherwise(run, tmp_path, monkeypatch):
@@ -136,6 +145,14 @@ def test_other_queries_run_in_the_same_worlds(run, tmp_path):
     assert "<new_user_message>\nWhich gate do I leave from?\n</new_user_message>" in first["messages"][0]["content"]
     [row] = read(tmp_path / "t5.csv")
     assert (row["queries"], row["id"], row["kind"], row["outcome"]) == ("more", "X1", "other", "correct")
+
+
+def test_a_misspelt_owner_is_refused_before_any_request(run, router, tmp_path):  # noqa: F811
+    queries = tmp_path / "more.yaml"
+    queries.write_text('queries:\n  - {id: X1, text: "Which gate?", owner: "Flights to Bangalore", kind: other}\n')
+    with pytest.raises(SystemExit, match="X1"):
+        run("--arm", "new", "--queries", queries, "--sizes", 100, "--seeds", 1, "--out", tmp_path / "t5.csv")
+    assert not router.sent
 
 
 def test_one_errored_request_can_run_again_without_losing_any_row(run, router, tmp_path, capsys):  # noqa: F811

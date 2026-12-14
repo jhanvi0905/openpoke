@@ -5,7 +5,7 @@
 No agent runs and app data is untouched: every roster is synthetic and temporary.
 The app's prompt makes the router greet the user before it calls an agent, so a reply
 without a dispatch gets a "delivered" tool result and another turn, up to MAX_CALLS.
-With the short list, search_agents really runs, and a request that searches gets one more turn.
+With the short list, search_agents really runs, and a request gets as many turns as in the app.
 
 Rows are added to the --out file, never overwritten. To run an errored request again, name
 its size, repeat and ID, with the same --arm, --roster and --out:
@@ -29,11 +29,12 @@ MODEL = "muse-spark-1.3"  # pinned, so every arm uses the same router
 WORK_DIR = tempfile.mkdtemp(prefix="openpoke-t5-")
 os.environ.update(OPENPOKE_DATA_DIR=WORK_DIR, OPENROUTER_BASE_URL="https://api.meta.ai/v1")  # before server loads
 
-from evals.roster_gen import EVALS_DIR, make_world  # noqa: E402
+from evals.roster_gen import EVALS_DIR, QUERIES, make_world  # noqa: E402
 from server.agents.interaction_agent.agent import build_system_prompt, prepare_message_with_history  # noqa: E402
+from server.agents.interaction_agent.runtime import InteractionAgentRuntime  # noqa: E402
 from server.agents.interaction_agent.tools import (  # noqa: E402
     ToolResult, chosen_agent_seen, describe_search, format_tool_result, get_tool_schemas, handle_tool_call,
-    parse_tool_arguments,
+    parse_tool_arguments, search_is_offered,
 )
 from server.config import get_settings  # noqa: E402
 from server.observability import (  # noqa: E402
@@ -43,7 +44,7 @@ from server.openrouter_client import OpenRouterError, request_chat_completion  #
 from server.services.execution import log_store, roster  # noqa: E402
 from server.services.execution.log_store import agent_slug  # noqa: E402
 
-MAX_CALLS = 3
+MAX_CALLS = 3  # full list: the limit the baseline was recorded with
 ATTEMPTS = 4
 PARALLEL = 4
 COLUMNS = [
@@ -140,7 +141,9 @@ async def route(query: dict, messages: list, n: int, cache_key: str, known: set[
            "all_dispatched": "", "searches": "", "owner_listed": owner in listed_slugs if owner else "",
            "owner_found": "", "calls": 0, "agents_listed": listed.count("<agent "), "list_chars": len(listed),
            "prompt_tokens": "", "cached_tokens": "", "model_returned": "", "error": ""}
-    can_search = get_settings().router_roster == "shortlist"
+    can_search = search_is_offered()
+    # Stopping a router that is still searching would hide the duplicate it was about to create.
+    max_calls = InteractionAgentRuntime.MAX_TOOL_ITERATIONS if can_search else MAX_CALLS
     messages, names, searches, found, dispatches = list(messages), [], [], [], []
     async with gate:
         try:
@@ -153,7 +156,7 @@ async def route(query: dict, messages: list, n: int, cache_key: str, known: set[
                     routing.update(metadata={
                         "router_roster": mode, "roster_size": len(known), "roster_names_shown": listed_names,
                         "roster_tokens_est": estimate_tokens(listed)})
-                while row["calls"] < MAX_CALLS + bool(searches) and not names:
+                while row["calls"] < max_calls and not names:
                     response = await ask(messages, cache_key)
                     row["calls"] += 1
                     if row["calls"] == 1:  # later calls only add the greeting
@@ -195,6 +198,14 @@ def load(out: Path) -> list[dict]:
         return list(csv.DictReader(handle))
 
 
+def check_owners(queries: list[dict]) -> None:
+    """A misspelt owner would make right answers score as wrong, so it must fail before any paid request."""
+    known = {agent_slug(owner["name"]) for owner in QUERIES["owner_agents"]}
+    unknown = [query["id"] for query in queries if query["owner"] and agent_slug(query["owner"]) not in known]
+    if unknown:
+        raise SystemExit(f"No agent in the worlds owns {', '.join(unknown)}. Check the owner names.")
+
+
 def prepare_file(out: Path) -> None:
     """A bad path, or a file this version cannot add rows to, must fail before any paid request."""
     out.touch()
@@ -220,6 +231,7 @@ async def main(args: argparse.Namespace) -> None:
     path = getattr(args, "queries", None) or EVALS_DIR / "routing_queries.yaml"
     queries = [q for q in yaml.safe_load(path.read_text(encoding="utf-8"))["queries"]
                if not args.ids or q["id"] in args.ids]
+    check_owners(queries)
     run = {"arm": args.arm, "model": MODEL, "roster": get_settings().router_roster, "queries": path.stem}
     prepare_file(args.out)
     gate = asyncio.Semaphore(PARALLEL)

@@ -4,9 +4,9 @@ from html import escape
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional
 
-from ...config import get_settings
 from ...observability import prompt_version
 from ...services.execution import AgentCard, get_agent_roster, shortlist_agents
+from .tools import search_is_offered
 
 _prompt_path = Path(__file__).parent / "system_prompt.md"
 SYSTEM_PROMPT = _prompt_path.read_text(encoding="utf-8").strip()
@@ -66,7 +66,7 @@ def render_active_agents(latest_text: str) -> ActiveAgents:
 
     if not agents:
         return ActiveAgents("None", [])
-    if get_settings().router_roster == "shortlist":
+    if search_is_offered():
         return _render_shortlist(latest_text)
 
     rendered: List[str] = []
