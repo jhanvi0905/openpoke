@@ -2,6 +2,8 @@
 
 Date: 2026-12-15. Status: design rejected after an experiment. No production code changed.
 
+Update, 2026-12-15: the first and third ideas under "What to try next" were tested later. See [ADR 2](0002-keep-the-full-agent-list-as-default.md).
+
 ## Problem
 
 The router sees the name of every agent and picks one for each request. Two things go wrong:
