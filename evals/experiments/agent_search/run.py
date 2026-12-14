@@ -3,7 +3,10 @@
     python -m evals.experiments.agent_search.run --arm search --out /tmp/search.csv
 
 Arms: `search` shows the 5 most recent agents, adds a BM25 search_agents tool and uses the stricter
-reuse rule. `rule` keeps the full list and only changes the rule.
+reuse rule. `rule` keeps the full list and only changes the rule. `same-item` does the same with the
+rule from spec #6.
+To run an errored request again, name its size, repeat and ID, with the same --out: the new row is added.
+    ... --arm same-item --sizes 1000 --seeds 2 --ids Q07 --out results_same_item.csv
 Makes live model calls. No agent runs and app data is untouched. Langfuse is off.
 """
 
@@ -39,7 +42,15 @@ RULE = (
     "person plus a shared topic word is still not enough. For example, if an agent is replying to Sam's \"Contract "
     "renewal\" email, then \"Sam wants a call about pricing\" is a new task and gets a new agent."
 )
+# Spec #6. Gets one paid run; do not reword it after that.
+SAME_ITEM_RULE = (
+    "When using `send_message_to_agent`, reuse an existing agent when the request is about the same item that agent "
+    "worked on (the same email thread, booking, reminder or search), even if the user now wants something different "
+    "done with it. Pass the request on by using that agent's exact `agent_name`. Sharing only a person or a topic "
+    "word is not enough: that is a new task and gets a new agent."
+)
 SEARCH_HINT = " If you are unsure whether older work exists, call search_agents before creating."
+RULES = {"search": RULE + SEARCH_HINT, "rule": RULE, "same-item": SAME_ITEM_RULE}
 SEARCH_TOOL = {
     "type": "function",
     "function": {
@@ -63,7 +74,7 @@ def system_prompt(arm: str) -> str:
     """Today's prompt with its one reuse line replaced."""
     lines = build_system_prompt().split("\n")
     [index] = [i for i, line in enumerate(lines) if REPLACED_LINE in line]
-    lines[index] = "- IMPORTANT: " + RULE + (SEARCH_HINT if arm == "search" else "")
+    lines[index] = "- IMPORTANT: " + RULES[arm]
     return "\n".join(lines)
 
 
@@ -117,7 +128,7 @@ def render_card(name: str, card: dict) -> str:
 
 
 def render_list(arm: str, names: list[str], cards: dict[str, dict]) -> str:
-    if arm == "rule":
+    if arm != "search":
         return "\n".join(f'<agent name="{escape(name, quote=True)}" />' for name in names)
     shown = [render_card(name, cards[name]) for name in names[-RECENT:]]
     return "\n".join([*shown, f"{len(names) - RECENT} older agents are not shown. Use search_agents to find them."])
@@ -192,28 +203,39 @@ async def route(query: dict, arm: str, size: int, seed: int, names: list, cards:
     return row
 
 
+def save(row: dict, out: Path) -> None:
+    """Add one routed request to the file. Never overwrites: rows are paid for, and their count is the spend."""
+    with open(out, "a", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(row))
+        if out.stat().st_size == 0:
+            writer.writeheader()
+        writer.writerow(row)
+
+
 async def main(args: argparse.Namespace) -> None:
     queries = [query for query in QUERIES["queries"] if not args.ids or query["id"] in args.ids]
-    rows, gate = [], asyncio.Semaphore(t5.PARALLEL)
+    args.out.touch()  # a bad path must fail before any paid request
+    gate = asyncio.Semaphore(t5.PARALLEL)
+
+    async def route_and_save(*request) -> dict:
+        row = await route(*request, gate)
+        save(row, args.out)  # at once, so a stopped run keeps what it paid for
+        return row
+
     for size in args.sizes:
         for seed in args.seeds:
             names, cards = load_world(size, seed)
             index = AgentIndex(cards)
             results = await asyncio.gather(*(
-                route(query, args.arm, size, seed, names, cards, index, gate) for query in queries))
-            rows += results
+                route_and_save(query, args.arm, size, seed, names, cards, index) for query in queries))
             print(args.arm, size, seed, dict(Counter(row["outcome"] for row in results)), flush=True)
-            with open(args.out, "w", newline="", encoding="utf-8") as handle:  # saved as it goes
-                writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
-                writer.writeheader()
-                writer.writerows(rows)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--arm", choices=["search", "rule"], required=True)
+    parser.add_argument("--arm", choices=list(RULES), required=True)
     parser.add_argument("--sizes", type=int, nargs="+", default=[100, 1000])
     parser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
     parser.add_argument("--ids", nargs="+", help="only these query IDs")
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True, help="CSV to add rows to")
     asyncio.run(main(parser.parse_args()))

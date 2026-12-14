@@ -8,7 +8,8 @@ The router sees the 5 most recent agents and a `search_agents` tool. The router 
 
 - `run.py`: the prototype and its test runner.
 - `results.csv`: all 288 runs (2 options × 2 sizes × 24 queries × 3 repeats).
-- `summarise.py`: prints the results next to the baseline.
+- `results_same_item.csv`: the `same-item` runs, once they are made (see below).
+- `summarise.py`: prints the results next to the baseline, against the live targets. "Open" means a missing or errored request could still decide the target.
 
 ## See the results
 
@@ -26,6 +27,20 @@ This makes paid model calls, and needs the same API key as `evals/run_t5.py`. An
 python -m evals.experiments.agent_search.run --arm search --out /tmp/search.csv
 python -m evals.experiments.agent_search.run --arm rule --out /tmp/rule.csv
 ```
+
+Rows are added to the `--out` file, never overwritten, so start a new run with a new file. One row is one routed request.
+
+## The `same-item` option
+
+For [#7](https://github.com/jhanvi0905/openpoke/issues/7). The router sees the full list and tools, as today. Only the reuse line changes: reuse an agent when the request is about the same item, even if the user now wants something different done with it. The wording gets one run and is not changed afterwards.
+
+```
+python -m evals.experiments.agent_search.run --arm same-item --out evals/experiments/agent_search/results_same_item.csv
+```
+
+To run an errored request again, add its size, repeat and ID to the same command, for example `--sizes 1000 --seeds 2 --ids Q07`. The errored row stays in the file, and the summary uses the first answer each request got.
+
+## The queries
 
 The queries are in `evals/routing_queries.yaml`. People, tasks and agents are synthetic.
 
