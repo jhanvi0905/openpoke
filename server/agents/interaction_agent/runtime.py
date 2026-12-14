@@ -101,7 +101,7 @@ class InteractionAgentRuntime:
         ``step_id`` labels every span of the turn, so a test script can find its steps.
         """
 
-        labels = {"model": self.model, "prompt_hash": PROMPT_VERSION}
+        labels = {"interaction_model": self.model, "prompt_hash": PROMPT_VERSION}
         if step_id:
             labels["step_id"] = step_id
         if has_active_trace():

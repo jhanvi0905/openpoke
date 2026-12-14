@@ -16,6 +16,7 @@ from ...observability import (
     error_fields,
     estimate_tokens,
     get_langfuse,
+    helper_labels,
     payload_sizes,
     returned_error,
     traced_observation,
@@ -80,11 +81,13 @@ class ExecutionAgentRuntime:
             # Build system prompt with history
             system_prompt = self.agent.build_system_prompt_with_history()
             base_prompt = self.agent.build_system_prompt()
+            # Includes the current request, which is logged before the run starts.
+            history_chars = len(system_prompt) - len(base_prompt)
+            helper_labels.set({**helper_labels.get(), "history_chars": history_chars})
             get_langfuse().update_current_span(
                 version=PROMPT_VERSION,
                 metadata={
-                    # Includes the current request, which is logged before the run starts.
-                    "history_chars": len(system_prompt) - len(base_prompt),
+                    "history_chars": history_chars,
                     "system_prompt_tokens_est": estimate_tokens(system_prompt),
                     "prompt_version": PROMPT_VERSION,
                 },

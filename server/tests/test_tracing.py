@@ -1300,5 +1300,40 @@ def test_run_labels_reach_every_span(exporter, monkeypatch):
     client.flush()
     for span in span_exporter.get_finished_spans():
         assert {"repeat:2", "seed:seed-v2"} <= set(span.attributes["langfuse.trace.tags"]), span.name
-        assert json.loads(span.attributes["langfuse.trace.metadata.model"]) == "model-x"
+        assert json.loads(span.attributes["langfuse.trace.metadata.interaction_model"]) == "model-x"
         assert json.loads(span.attributes["langfuse.trace.metadata.prompt_hash"]) == PROMPT_VERSION
+
+
+def test_helper_labels_are_on_its_llm_calls_only(exporter, monkeypatch):
+    """Cost is per LLM call, so a helper's own calls and its searches must say which helper they are for."""
+
+    span_exporter, client = exporter
+    from server.agents.execution_agent.tasks.search_email import tool as search_tool
+    from server.agents.interaction_agent.runtime import InteractionAgentRuntime
+
+    async def llm(*, messages, tools, **_: Any):
+        if "task_email_search" not in {t["function"]["name"] for t in tools or []}:
+            return await _fake_llm(messages=messages, tools=tools) if _is_interaction(tools) else _final("none")
+        if messages[-1]["role"] == "tool":
+            return _final("done")
+        return _tool_call("task_email_search", {"search_query": "invoice"})
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    monkeypatch.setattr(search_tool, "get_active_gmail_user_id", lambda: "u")
+
+    async def scenario():
+        await InteractionAgentRuntime().execute("reply to the invoice")
+        await _drain()
+
+    asyncio.run(scenario())
+    client.flush()
+    spans = _by_name(span_exporter.get_finished_spans())
+    labels = ("agent_name", "prior_requests", "history_chars", "is_new_agent")
+    run = {label: _meta(spans["execution.run"][0], label) for label in labels}
+    assert run["agent_name"] == "Invoice Email" and None not in run.values()
+    assert len(spans["llm.execution"]) == 2 and len(spans["llm.search"]) == 1
+    for span in spans["llm.execution"] + spans["llm.search"]:
+        assert {label: _meta(span, label) for label in labels} == run, span.name
+    assert len(spans["interaction.turn"]) == 2  # the second one runs right after the helper
+    for span in spans["llm.interaction"]:
+        assert [_meta(span, label) for label in labels] == [None] * 4

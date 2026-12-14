@@ -10,6 +10,7 @@ from ..observability import (
     content_if_enabled,
     cost_from_response,
     error_fields,
+    helper_labels,
     prompt_version as _prompt_version,
     traced_observation,
     usage_from_response,
@@ -97,6 +98,7 @@ async def request_chat_completion(
             "tool_count": len(tools or []),
             "prompt_cache_key": prompt_cache_key,
             "prompt_version": version,
+            **helper_labels.get(),
             **(trace_metadata or {}),
         },
     ) as generation:

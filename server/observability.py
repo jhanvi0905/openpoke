@@ -26,6 +26,7 @@ import threading
 import uuid
 from collections import OrderedDict
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Union
 
@@ -94,6 +95,9 @@ _dispatch_counts: "OrderedDict[str, int]" = OrderedDict()
 # far. Bounded like the counts above.
 _OUTCOMES = ("completed", "timed_out", "failed")  # best to worst
 _turns: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+
+# The helper (execution agent) running now; recorded on each of its LLM calls, searches included.
+helper_labels: "ContextVar[Dict[str, Any]]" = ContextVar("helper_labels", default={})
 
 _LANGFUSE_SCOPE = "langfuse-sdk"
 _PLACEHOLDER_MARKERS = ("your_", "_here")
@@ -497,6 +501,7 @@ __all__ = [
     "get_langfuse",
     "get_session_id",
     "has_active_trace",
+    "helper_labels",
     "new_trace",
     "payload_sizes",
     "prompt_version",

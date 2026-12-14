@@ -15,6 +15,7 @@ from ...services.execution.log_store import agent_slug
 from ...observability import (
     content_if_enabled,
     error_fields,
+    helper_labels,
     record_dispatch,
     record_turn_outcome,
     start_turn_work,
@@ -93,6 +94,10 @@ class ExecutionBatchManager:
             started = time.monotonic()
             runtime: Optional[ExecutionAgentRuntime] = None
             timed_out = False
+            info = dispatch_info or {}
+            labels = helper_labels.set(
+                {"agent_name": agent_name, **{k: info[k] for k in ("prior_requests", "is_new_agent") if k in info}}
+            )
             try:
                 logger.info(f"[{agent_name}] Execution started")
                 runtime = ExecutionAgentRuntime(agent_name=agent_name)
@@ -121,6 +126,7 @@ class ExecutionBatchManager:
                 )
             finally:
                 self._pending.pop(request_id, None)
+                helper_labels.reset(labels)  # the interaction agent runs next in this context
 
             span.update(
                 output=content_if_enabled(result.response),
