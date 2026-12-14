@@ -1,8 +1,8 @@
-"""Experiment 1: the router searches for an agent instead of reading the full list. Not shipped.
+"""Experiment 1: the router finds agents with BM25 search instead of reading the full list. Not shipped.
 
     python -m evals.experiments.agent_search.run --arm search --out /tmp/search.csv
 
-Arms: `search` shows the 5 most recent agents, adds a search_agents tool and uses the stricter
+Arms: `search` shows the 5 most recent agents, adds a BM25 search_agents tool and uses the stricter
 reuse rule. `rule` keeps the full list and only changes the rule.
 Makes live model calls. No agent runs and app data is untouched. Langfuse is off.
 """

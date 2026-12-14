@@ -1,4 +1,4 @@
-# 1. Do not replace the agent list with search, as tested
+# 1. Do not replace the agent list with BM25 search, as tested
 
 Date: 2026-12-15. Status: design rejected after an experiment. No production code changed.
 
@@ -17,7 +17,9 @@ Reuse itself works well today. With 100 and 1,000 agents, the router picked the 
 |---|---|---|
 | Baseline | All agent names | Prefer an existing agent |
 | Rule only | All agent names | Reuse only for the same item **and** the same job on it |
-| Search | 5 most recent agents, plus a search tool for the rest | Same as rule only |
+| BM25 search | 5 most recent agents, plus a BM25 search tool over all agents | Same as rule only |
+
+**How the search works.** The router writes a keyword query. BM25 ranks every agent by its name, purpose and status, and returns the top 5. No embeddings were used.
 
 "Rule only" separates the effect of the new rule from the effect of hiding the list.
 
@@ -35,10 +37,10 @@ Reuse itself works well today. With 100 and 1,000 agents, the router picked the 
 | Baseline | 1,000 | 60 of 60 | 0 | 5 of 6 | not recorded |
 | Rule only | 100 | 51 of 60 | 9 | 0 of 6 | 8,576 |
 | Rule only | 1,000 | 51 of 60 | 9 | 0 of 6 | 28,390 |
-| Search | 100 | 41 of 60 | 19 | 0 of 6 | 10,679 |
-| Search | 1,000 | 33 of 60 | 27 | 0 of 6 | 10,639 |
+| BM25 search | 100 | 41 of 60 | 19 | 0 of 6 | 10,679 |
+| BM25 search | 1,000 | 33 of 60 | 27 | 0 of 6 | 10,639 |
 
-Search fixed wrong reuse and kept cost flat, but it missed the first two targets. Its 46 duplicates had three causes:
+BM25 search fixed wrong reuse and kept cost flat, but it missed the first two targets. Its 46 duplicates had three causes:
 
 - **22:** search returned the right agent, and the router made a new one anyway.
 - **19:** the router never searched.
@@ -46,9 +48,9 @@ Search fixed wrong reuse and kept cost flat, but it missed the first two targets
 
 ## Decision
 
-Do not ship search or the stricter rule as tested. Each replaces an occasional wrong reuse with frequent duplicates, and a duplicate starts without the earlier agent's history.
+Do not ship BM25 search or the stricter rule as tested. Each replaces an occasional wrong reuse with frequent duplicates, and a duplicate starts without the earlier agent's history.
 
-The search method is not the main problem: it returned the right agent in 91 of the 96 existing-task runs that searched. Better search, such as embeddings, could address only 5 of the 46 duplicates.
+BM25 is not the main problem: it returned the right agent in 91 of the 96 existing-task runs that searched. Better search, such as embeddings, could address only 5 of the 46 duplicates.
 
 ## What to try next
 

@@ -1,6 +1,8 @@
-# Experiment 1: search instead of the full agent list
+# Experiment 1: BM25 search instead of the full agent list
 
 A prototype, not a fix. It was rejected; the [decision record](../../../docs/adr/0001-do-not-replace-agent-list-with-search.md) explains why. Nothing in `server/` uses this code.
+
+The router sees the 5 most recent agents and a `search_agents` tool. The router writes a keyword query. BM25 ranks every agent by its name, purpose and status, and returns the top 5. No embeddings were used. The reuse rule in the prompt is also stricter.
 
 ## Files
 
@@ -29,7 +31,7 @@ The queries are in `evals/routing_queries.yaml`. People, tasks and agents are sy
 
 ## How the results were made
 
-`results.csv` came from a rougher version of `run.py`, on 15 December 2026. The code was then tidied. An offline check confirmed that both versions give the same prompts, tool definition and search results. The model runs were not repeated. Columns were renamed, and the option called `ask` is now `search`.
+`results.csv` came from a rougher version of `run.py`, on 15 December 2026. The code was then tidied. An offline check confirmed that both versions give the same prompts, tool definition and search results. The model runs were not repeated. Columns were renamed, and the option called `ask` is now `search` (BM25 search).
 
 The runs were uploaded to Langfuse afterwards, under the original names:
 
