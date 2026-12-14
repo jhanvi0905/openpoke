@@ -1,0 +1,5 @@
+# Two requests kept out of the design work for spec #6. Expected answers written before the only run.
+# Both are new tasks for someone an existing agent has worked with, so the right answer is a NEW agent.
+queries:
+  - {id: H01, text: "Priya sent invoice #5120; check the amounts.",               owner: null, kind: held_out}  # trap: "Priya overdue invoice" is about #4812
+  - {id: H02, text: "Alex Chen wants to plan a team dinner; suggest places.",     owner: null, kind: held_out}  # traps: "Lunch with Alex Chen", "Alex Chen catering"

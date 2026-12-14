@@ -1,0 +1,113 @@
+"""Pick the few agents worth showing the interaction agent, out of the whole roster."""
+
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+
+from .log_store import agent_slug, get_execution_agent_logs
+from .roster import get_agent_roster
+
+RELEVANT = 5  # best matches for the current message, and the size of a search result
+RECENT = 5
+
+
+@dataclass(frozen=True)
+class AgentCard:
+    """What the interaction agent sees of one agent."""
+
+    name: str
+    purpose: str = ""  # first sentence of its first request
+    status: str = ""  # first sentence of its latest reply
+
+
+def shortlist_agents(message: str) -> tuple[list[AgentCard], int]:
+    """The best matches for ``message``, then the newest agents, and how many agents that leaves out.
+
+    Newest first, so that both parts start with their likeliest agent. There is no date to go by:
+    the newest are the last in roster.json.
+    """
+    cards = _load_cards()
+    newest = cards[: -RECENT - 1 : -1]
+    listed = list(dict.fromkeys(_best_matches(message, cards) + newest))
+    return listed, len(cards) - len(listed)
+
+
+def search_cards(query: str) -> list[AgentCard]:
+    """The agents that best match ``query``, out of all of them. Reads files, never writes."""
+    return _best_matches(query, _load_cards())
+
+
+def _load_cards() -> list[AgentCard]:
+    """One card per agent, oldest first. Old rosters can repeat a name or hold several spellings of it."""
+    # Not roster.load(), which creates a missing file.
+    names: dict[str, str] = {}
+    for name in get_agent_roster().get_agents():
+        names.setdefault(agent_slug(name), name or "agent")
+    return [_load_card(name) for name in names.values()]
+
+
+# Reading 1,000 long logs takes over a second, so each card is kept until its log changes.
+_card_cache: dict[str, tuple[tuple[str, int, int], AgentCard]] = {}
+
+
+def _load_card(name: str) -> AgentCard:
+    logs = get_execution_agent_logs()
+    version = logs.version(name)  # before reading, so a log that grows meanwhile is read again next time
+    if version is None:
+        return AgentCard(name)
+    path = version[0]
+    cached = _card_cache.get(path)
+    if cached and cached[0] == version and cached[1].name == name:
+        return cached[1]
+
+    entries = list(logs.iter_entries(name))
+    requests = [payload for tag, _, payload in entries if tag == "agent_request"]
+    replies = [payload for tag, _, payload in entries if tag == "agent_response"]
+    card = AgentCard(
+        name,
+        purpose=_first_sentence(requests[0]) if requests else "",
+        status=_first_sentence(replies[-1]) if replies else "",
+    )
+    if entries:  # a failed read also gives no entries, and must be tried again
+        _card_cache[path] = version, card
+    return card
+
+
+def _first_sentence(text: str) -> str:
+    """At most 20 words and 200 characters, so one long link cannot fill the prompt."""
+    return " ".join(re.split(r"(?<=[.!?])\s", text.strip())[0].split()[:20])[:200]
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", text.lower())
+
+
+def _best_matches(query: str, cards: list[AgentCard]) -> list[AgentCard]:
+    """Rank by BM25 over name, purpose and status (BM25Okapi: k1 1.5, b 0.75, epsilon 0.25)."""
+    if not cards:
+        return []
+    documents = [Counter(_words(f"{card.purpose} {card.status} {card.name}")) for card in cards]
+    lengths = [sum(document.values()) for document in documents]
+    average = sum(lengths) / len(lengths)
+    containing: dict[str, list[int]] = defaultdict(list)
+    for i, document in enumerate(documents):
+        for word in document:
+            containing[word].append(i)
+
+    idf = {
+        word: math.log(len(cards) - len(found) + 0.5) - math.log(len(found) + 0.5)
+        for word, found in containing.items()
+    }
+    # A word in half the agents or more gets a small weight. In a tiny roster that is every word,
+    # so the weight must stay above zero or nothing would ever match.
+    floor = max(0.25 * sum(idf.values()) / len(idf), 0.01) if idf else 0
+    scores: dict[int, float] = defaultdict(float)
+    for word in _words(query):
+        weight = idf[word] if idf.get(word, 0) > 0 else floor
+        for i in containing.get(word, ()):
+            count = documents[i][word]
+            scores[i] += weight * count * 2.5 / (count + 1.5 * (0.25 + 0.75 * lengths[i] / average))
+    # Sorting by place first means that equal scores keep roster order.
+    best = sorted(sorted(scores), key=lambda i: -scores[i])[:RELEVANT]
+    return [cards[i] for i in best]

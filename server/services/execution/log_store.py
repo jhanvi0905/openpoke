@@ -6,7 +6,7 @@ import re
 import threading
 from html import escape, unescape
 from pathlib import Path
-from typing import Dict, Iterator, List, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from ...config import DATA_DIR
 from ...logging_config import logger
@@ -65,6 +65,15 @@ class ExecutionAgentLogStore:
     def _log_path(self, agent_name: str) -> Path:
         """Get log file path for an agent."""
         return self._base_dir / f"{agent_slug(agent_name)}.log"
+
+    def version(self, agent_name: str) -> Optional[Tuple[str, int, int]]:
+        """Identifies the current content of an agent's log, or None without a log."""
+        path = self._log_path(agent_name)
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        return str(path), stat.st_mtime_ns, stat.st_size
 
     def _append(self, agent_name: str, tag: str, payload: str) -> None:
         """Append an entry with the given tag."""

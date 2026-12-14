@@ -1,6 +1,5 @@
 """Interaction Agent Runtime - handles LLM calls for user and agent turns."""
 
-import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
@@ -12,7 +11,16 @@ from .agent import (
     prepare_message_with_history,
     render_active_agents,
 )
-from .tools import ToolResult, get_tool_schemas, handle_tool_call
+from .tools import (
+    ToolResult,
+    chosen_agent_seen,
+    describe_search,
+    format_tool_result,
+    get_tool_schemas,
+    handle_tool_call,
+    parse_tool_arguments,
+    search_is_offered,
+)
 from ...config import get_settings
 from ...services.conversation import get_conversation_log, get_working_memory_log
 from ...openrouter_client import request_chat_completion
@@ -31,6 +39,7 @@ from ...observability import (
     record_turn_outcome,
     trace_labels,
     traced_observation,
+    tracing_only,
 )
 from ...services.execution import get_agent_roster
 from ...trace_ids import participants_in
@@ -64,6 +73,10 @@ class _LoopSummary:
     tool_names: List[str] = field(default_factory=list)
     execution_agents: Set[str] = field(default_factory=set)
     dispatches: List[Dict[str, Any]] = field(default_factory=list)
+    searches: List[Dict[str, Any]] = field(default_factory=list)
+    agents_listed: List[str] = field(default_factory=list)
+    # By searches whose results the model has read, so not those in the reply being handled.
+    agents_found: List[str] = field(default_factory=list)
     llm_calls: int = 0
     drafts_shown: int = 0
     plain_replies: int = 0
@@ -155,26 +168,30 @@ class InteractionAgentRuntime:
             input=text if is_user else content_if_enabled(text),
             version=PROMPT_VERSION,
         ) as span, assistant_pass(turn_ids) as scored_turns:
-            roster_text = render_active_agents()  # reloads roster.json
+            roster_text, names_shown = render_active_agents(text)  # reloads roster.json
             roster_names = get_agent_roster().get_agents()
-            span.update(
-                metadata={
-                    "trigger": message_type,
-                    "roster_size": len(roster_names),
-                    "roster_names_shown": roster_names,
-                    "roster_tokens_est": estimate_tokens(roster_text),
-                    "prompt_version": PROMPT_VERSION,
-                    "result_ids": result_ids or [],
-                    "result_dispatch_counts": dispatch_counts(result_ids or []),
-                    "flags": {
-                        "trace_content": capture_content(),
-                        "summarization": self.settings.summarization_enabled,
-                    },
-                }
-            )
+            with tracing_only():
+                span.update(
+                    metadata={
+                        "trigger": message_type,
+                        "router_roster": self.settings.router_roster,
+                        "roster_size": len(roster_names),
+                        "roster_names_shown": names_shown,
+                        "roster_tokens_est": estimate_tokens(roster_text),
+                        "prompt_version": PROMPT_VERSION,
+                        "result_ids": result_ids or [],
+                        "result_dispatch_counts": dispatch_counts(result_ids or []),
+                        "flags": {
+                            "trace_content": capture_content(),
+                            "summarization": self.settings.summarization_enabled,
+                        },
+                    }
+                )
 
             # Filled in as the run progresses, so a failed run keeps its metrics.
-            summary = _LoopSummary(roster_rendered=len(roster_names), roster_chars=len(roster_text))
+            summary = _LoopSummary(
+                agents_listed=names_shown, roster_rendered=len(names_shown), roster_chars=len(roster_text)
+            )
             result, prompt_tokens_est = await self._process(
                 text, system_prompt, message_type, roster_text, summary
             )
@@ -182,24 +199,27 @@ class InteractionAgentRuntime:
             reply = "\n\n".join(summary.user_messages) or result.response
             if not reply and summary.drafts_shown:
                 reply = "(email draft shown to the user)"
-            span.update(
-                output=(reply if is_user else content_if_enabled(reply)) or None,
-                metadata={
-                    "prompt_tokens_est": prompt_tokens_est,
-                    "llm_calls": summary.llm_calls,
-                    "tools_called": summary.tool_names,
-                    "dispatches": summary.dispatches,
-                    # Everything the user saw: messages, drafts and plain-text replies.
-                    "user_messages_sent": (
-                        len(summary.user_messages) + summary.drafts_shown + summary.plain_replies
-                    ),
-                    "drafts_shown": summary.drafts_shown,
-                    "flag_possible_duplicate": any(
-                        d.get("flag_possible_duplicate") for d in summary.dispatches
-                    ),
-                },
-                **error_fields(result.error),
-            )
+            with tracing_only():
+                span.update(
+                    output=(reply if is_user else content_if_enabled(reply)) or None,
+                    metadata={
+                        "prompt_tokens_est": prompt_tokens_est,
+                        "llm_calls": summary.llm_calls,
+                        "tools_called": summary.tool_names,
+                        "dispatches": summary.dispatches,
+                        "search_count": len(summary.searches),
+                        "searches": summary.searches,
+                        # Everything the user saw: messages, drafts and plain-text replies.
+                        "user_messages_sent": (
+                            len(summary.user_messages) + summary.drafts_shown + summary.plain_replies
+                        ),
+                        "drafts_shown": summary.drafts_shown,
+                        "flag_possible_duplicate": any(
+                            d.get("flag_possible_duplicate") for d in summary.dispatches
+                        ),
+                    },
+                    **error_fields(result.error),
+                )
             # The root closes before the agents it started, so how the turn ended goes on
             # the trace as a score, once nothing is left running. No score: never finished.
             if not result.success:
@@ -268,6 +288,7 @@ class InteractionAgentRuntime:
 
         for iteration in range(self.MAX_TOOL_ITERATIONS):
             summary.llm_calls += 1
+            summary.agents_found = [name for search in summary.searches for name in search["agents_found"]]
             response = await self._make_llm_call(system_prompt, messages)
             assistant_message = self._extract_assistant_message(response)
 
@@ -292,13 +313,11 @@ class InteractionAgentRuntime:
             for tool_call in parsed_tool_calls:
                 summary.tool_names.append(tool_call.name)
 
-                if tool_call.name == "send_message_to_agent":
-                    agent_name = tool_call.arguments.get("agent_name")
-                    if isinstance(agent_name, str) and agent_name:
-                        summary.execution_agents.add(agent_name)
-
                 result = self._execute_tool(tool_call, summary)
 
+                if tool_call.name == "send_message_to_agent" and result.success:
+                    # The stored name, so two spellings count as one agent.
+                    summary.execution_agents.add(result.payload["agent_name"])
                 if result.user_message:
                     summary.user_messages.append(result.user_message)
                 if result.draft_shown:
@@ -309,7 +328,7 @@ class InteractionAgentRuntime:
                 tool_message = {
                     "role": "tool",
                     "tool_call_id": tool_call.identifier or tool_call.name,
-                    "content": self._format_tool_result(tool_call, result),
+                    "content": format_tool_result(tool_call.name, tool_call.arguments, result),
                 }
                 messages.append(tool_message)
         else:
@@ -371,7 +390,7 @@ class InteractionAgentRuntime:
                 logger.warning("Skipping tool call without name", extra={"tool": raw})
                 continue
 
-            arguments, error = self._parse_tool_arguments(function_block.get("arguments"))
+            arguments, error = parse_tool_arguments(function_block.get("arguments"))
             if error:
                 logger.warning("Tool call arguments invalid", extra={"tool": name, "error": error})
                 parsed.append(
@@ -388,31 +407,6 @@ class InteractionAgentRuntime:
             )
 
         return parsed
-
-    # Parse and validate tool arguments from various formats (dict, JSON string, etc.)
-    def _parse_tool_arguments(
-        self, raw_arguments: Any
-    ) -> tuple[Dict[str, Any], Optional[str]]:
-        """Convert tool arguments into a dictionary, reporting errors."""
-
-        if raw_arguments is None:
-            return {}, None
-
-        if isinstance(raw_arguments, dict):
-            return raw_arguments, None
-
-        if isinstance(raw_arguments, str):
-            if not raw_arguments.strip():
-                return {}, None
-            try:
-                parsed = json.loads(raw_arguments)
-            except json.JSONDecodeError as exc:
-                return {}, f"invalid json: {exc}"
-            if isinstance(parsed, dict):
-                return parsed, None
-            return {}, "decoded arguments were not an object"
-
-        return {}, f"unsupported argument type: {type(raw_arguments).__name__}"
 
     # Execute tool calls inside a Langfuse `tool` observation
     def _execute_tool(self, tool_call: _ToolCall, summary: _LoopSummary) -> ToolResult:
@@ -438,24 +432,45 @@ class InteractionAgentRuntime:
             input=content_if_enabled(tool_call.arguments),
         ) as observation:
             result = self._run_tool(tool_call)
+            with tracing_only():
+                self._note_routing(tool_call, result, summary, routing)
             error = None
             if not result.success:
                 payload = result.payload
                 error = (payload.get("error") if isinstance(payload, dict) else None) or "Tool failed"
-            observation.update(
-                output=content_if_enabled(result.payload),
-                metadata={
-                    "status": "success" if result.success else "failed",
-                    "success": result.success,
-                    "tool_call_id": tool_call.identifier,
-                    "participants": participants_in(tool_call.arguments),
-                    **payload_sizes(tool_call.arguments, result.payload),
-                    **routing,
-                    **(result.trace_info or {}),
-                },
-                **error_fields(error),
-            )
+            with tracing_only():
+                observation.update(
+                    output=content_if_enabled(result.payload),
+                    metadata={
+                        "status": "success" if result.success else "failed",
+                        "success": result.success,
+                        "tool_call_id": tool_call.identifier,
+                        "participants": participants_in(tool_call.arguments),
+                        **payload_sizes(tool_call.arguments, result.payload),
+                        **routing,
+                        **(result.trace_info or {}),
+                    },
+                    **error_fields(error),
+                )
             return result
+
+    # Tracing only: add what a search found, or whether the chosen agent had been shown
+    def _note_routing(
+        self, tool_call: _ToolCall, result: ToolResult, summary: _LoopSummary, routing: Dict[str, Any]
+    ) -> None:
+        if tool_call.name == "search_agents" and search_is_offered():
+            search = describe_search(result)
+            routing.update(search)
+            if capture_content():  # the router writes the query from the user's message
+                search = {"query": tool_call.arguments.get("query"), **search}
+            summary.searches.append(search)
+        elif tool_call.name == "send_message_to_agent" and result.trace_info:
+            created = [d["resolved_agent"] for d in summary.dispatches if d["decision"] == "create"]
+            result.trace_info["chosen_agent_seen"] = chosen_agent_seen(
+                result.trace_info["resolved_agent"],
+                result.trace_info["decision"] == "create",
+                listed=summary.agents_listed, found=summary.agents_found, created=created,
+            )
 
     # Execute tool calls with error handling and logging, returning standardized results
     def _run_tool(self, tool_call: _ToolCall) -> ToolResult:
@@ -500,35 +515,6 @@ class InteractionAgentRuntime:
         )
         self._log_tool_invocation(tool_call, stage="done", result=result)
         return result
-
-    # Format tool execution results into JSON for LLM consumption
-    def _format_tool_result(self, tool_call: _ToolCall, result: ToolResult) -> str:
-        """Render a tool execution result back to the LLM."""
-
-        payload: Dict[str, Any] = {
-            "tool": tool_call.name,
-            "status": "success" if result.success else "error",
-            "arguments": {
-                key: value
-                for key, value in tool_call.arguments.items()
-                if key != "__invalid_arguments__"
-            },
-        }
-
-        if result.payload is not None:
-            key = "result" if result.success else "error"
-            payload[key] = result.payload
-
-        return self._safe_json_dump(payload)
-
-    # Safely serialize objects to JSON with fallback to string representation
-    def _safe_json_dump(self, payload: Any) -> str:
-        """Serialize payload to JSON, falling back to repr on failure."""
-
-        try:
-            return json.dumps(payload, default=str)
-        except TypeError:
-            return repr(payload)
 
     # Log tool execution stages (start, done, error) with structured metadata
     def _log_tool_invocation(

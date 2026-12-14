@@ -5,7 +5,8 @@ too late. This directory must therefore stay a plain folder: with an
 ``__init__.py`` pytest would import ``server`` before running this file.
 Blank Langfuse keys keep tests from ever sending to the project in ``.env``; the
 blank OpenRouter key stops any LLM call a test forgot to replace; the other
-blanks make tests run on the defaults, whatever ``.env`` says.
+blanks make tests run on the defaults, whatever ``.env`` says. Only ROUTER_ROSTER
+can still be set in the shell, to run the same tests against the short list.
 """
 
 import os
@@ -20,6 +21,7 @@ for _name in (
     "OPENPOKE_BLOCK_SENDS", "OPENROUTER_BASE_URL", "OPENPOKE_INTERACTION_MODEL", "OPENPOKE_EXECUTION_MODEL",
 ):
     os.environ[_name] = ""
+os.environ.setdefault("ROUTER_ROSTER", "")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 

@@ -2,10 +2,11 @@
 
 from html import escape
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, NamedTuple, Optional
 
 from ...observability import prompt_version
-from ...services.execution import get_agent_roster
+from ...services.execution import AgentCard, get_agent_roster, shortlist_agents
+from .tools import search_is_offered
 
 _prompt_path = Path(__file__).parent / "system_prompt.md"
 SYSTEM_PROMPT = _prompt_path.read_text(encoding="utf-8").strip()
@@ -30,7 +31,7 @@ def prepare_message_with_history(
     ``active_agents`` is the already rendered roster; it is loaded when omitted.
     """
     if active_agents is None:
-        active_agents = render_active_agents()
+        active_agents = render_active_agents(latest_text).text
     sections: List[str] = []
 
     sections.append(_render_conversation_history(transcript))
@@ -49,21 +50,53 @@ def _render_conversation_history(transcript: str) -> str:
     return f"<conversation_history>\n{history}\n</conversation_history>"
 
 
+class ActiveAgents(NamedTuple):
+    """The rendered list, and the names of the agents it shows."""
+
+    text: str
+    names: List[str]
+
+
 # Format currently active execution agents into XML tags for LLM awareness
-def render_active_agents() -> str:
+def render_active_agents(latest_text: str) -> ActiveAgents:
+    """Render every agent's name, or only a short list chosen for ``latest_text`` (see ROUTER_ROSTER)."""
     roster = get_agent_roster()
     roster.load()
     agents = roster.get_agents()
 
     if not agents:
-        return "None"
+        return ActiveAgents("None", [])
+    if search_is_offered():
+        return _render_shortlist(latest_text)
 
     rendered: List[str] = []
     for agent_name in agents:
         name = escape(agent_name or "agent", quote=True)
         rendered.append(f'<agent name="{name}" />')
 
-    return "\n".join(rendered)
+    return ActiveAgents("\n".join(rendered), agents)
+
+
+def _render_shortlist(latest_text: str) -> ActiveAgents:
+    cards, hidden = shortlist_agents(latest_text)
+    lines = [_render_card(card) for card in cards]
+    if hidden:
+        lines.append(
+            f"{hidden} more {'agent is' if hidden == 1 else 'agents are'} not shown. If this request may continue "
+            "earlier work and no agent listed above fits, call search_agents before creating a new agent."
+        )
+    return ActiveAgents("\n".join(lines), [card.name for card in cards])
+
+
+def _render_card(card: AgentCard) -> str:
+    fields = {"name": card.name, "purpose": card.purpose, "status": card.status}
+    attributes = " ".join(f'{key}="{_escape_attribute(value)}"' for key, value in fields.items() if value)
+    return f"<agent {attributes} />"
+
+
+def _escape_attribute(value: str) -> str:
+    """Leaves apostrophes alone: they are safe inside double quotes, and escaping them makes the list a tenth longer."""
+    return escape(value, quote=False).replace('"', "&quot;")
 
 
 # Wrap the current message in appropriate XML tags based on sender type
