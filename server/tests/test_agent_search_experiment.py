@@ -67,6 +67,7 @@ def router(monkeypatch):
     settings = get_settings()
     for name in ("variant", "repeat", "seed"):  # T5 overwrites these; put them back afterwards
         monkeypatch.setattr(settings, name, getattr(settings, name))
+    monkeypatch.setattr(settings, "router_roster", "full")  # what the experiment was recorded with
     monkeypatch.setattr(roster, "_agent_roster", roster._agent_roster)
     monkeypatch.setattr(log_store, "_execution_agent_logs", log_store._execution_agent_logs)
     yield state

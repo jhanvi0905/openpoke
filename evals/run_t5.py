@@ -1,10 +1,15 @@
 """T5: ask the real router model which agent gets each query, and score its choice.
 
-    python -m evals.run_t5 --arm baseline
+    python -m evals.run_t5 --arm shortlist --roster shortlist
 
 No agent runs and app data is untouched: every roster is synthetic and temporary.
 The app's prompt makes the router greet the user before it calls an agent, so a reply
 without a dispatch gets a "delivered" tool result and another turn, up to MAX_CALLS.
+With the short list, search_agents really runs, and a request that searches gets one more turn.
+
+Rows are added to the --out file, never overwritten. To run an errored request again, name
+its size, repeat and ID, with the same --arm, --roster and --out:
+    ... --arm shortlist --roster shortlist --sizes 1000 --seeds 2 --ids Q07
 """
 
 import argparse
@@ -15,15 +20,20 @@ import os
 import re
 import tempfile
 from collections import defaultdict
+from html import unescape
 from pathlib import Path
+
+import yaml
 
 MODEL = "muse-spark-1.3"  # pinned, so every arm uses the same router
 WORK_DIR = tempfile.mkdtemp(prefix="openpoke-t5-")
 os.environ.update(OPENPOKE_DATA_DIR=WORK_DIR, OPENROUTER_BASE_URL="https://api.meta.ai/v1")  # before server loads
 
-from evals.roster_gen import EVALS_DIR, QUERIES, make_world  # noqa: E402
+from evals.roster_gen import EVALS_DIR, make_world  # noqa: E402
 from server.agents.interaction_agent.agent import build_system_prompt, prepare_message_with_history  # noqa: E402
-from server.agents.interaction_agent.tools import get_tool_schemas  # noqa: E402
+from server.agents.interaction_agent.tools import (  # noqa: E402
+    ToolResult, format_tool_result, get_tool_schemas, handle_tool_call, parse_tool_arguments,
+)
 from server.config import get_settings  # noqa: E402
 from server.observability import flush_tracing, get_langfuse, new_trace, traced_observation  # noqa: E402
 from server.openrouter_client import OpenRouterError, request_chat_completion  # noqa: E402
@@ -33,6 +43,11 @@ from server.services.execution.log_store import agent_slug  # noqa: E402
 MAX_CALLS = 3
 ATTEMPTS = 4
 PARALLEL = 4
+COLUMNS = [
+    "arm", "model", "roster", "queries", "agents", "repeat", "id", "kind", "owner", "chosen", "outcome",
+    "all_dispatched", "searches", "owner_listed", "owner_found", "calls", "agents_listed", "list_chars",
+    "prompt_tokens", "cached_tokens", "model_returned", "error",
+]
 
 
 async def ask(messages: list, cache_key: str) -> dict:
@@ -61,6 +76,15 @@ def dispatched(calls: list) -> list[str]:
             except (ValueError, KeyError, TypeError):
                 names.append("")  # malformed call: scored as wrong
     return names
+
+
+def run_search(call: dict) -> tuple[str, list[str], str]:
+    """Run the app's search tool: the query, the agents it found, and what the app would tell the router."""
+    arguments, error = parse_tool_arguments(call["function"].get("arguments"))
+    result = (ToolResult(success=False, payload={"error": error}) if error
+              else handle_tool_call("search_agents", arguments, call["id"]))
+    found = [agent["name"] for agent in result.payload["agents"]] if result.success else []
+    return str(arguments.get("query") or "(no query)"), found, format_tool_result("search_agents", arguments, result)
 
 
 def score(query: dict, names: list[str], known: set[str]) -> str:
@@ -92,17 +116,21 @@ def send_scores(routing, row: dict) -> None:
 async def route(query: dict, messages: list, n: int, cache_key: str, known: set[str], gate: asyncio.Semaphore) -> dict:
     """Run one query, as one trace, until the router's first dispatch."""
     listed = re.search(r"<active_agents>\n(.*?)\n</active_agents>", messages[0]["content"], re.S).group(1)
+    listed_slugs = {agent_slug(unescape(name)) for name in re.findall(r'<agent name="([^"]*)"', listed)}
+    owner = query["owner"] and agent_slug(query["owner"])
     row = {"id": query["id"], "kind": query["kind"], "owner": query["owner"] or "", "chosen": "", "outcome": "error",
-           "all_dispatched": "", "calls": 0, "agents_listed": listed.count("<agent "), "list_chars": len(listed),
+           "all_dispatched": "", "searches": "", "owner_listed": owner in listed_slugs if owner else "",
+           "owner_found": "", "calls": 0, "agents_listed": listed.count("<agent "), "list_chars": len(listed),
            "prompt_tokens": "", "cached_tokens": "", "model_returned": "", "error": ""}
-    messages, names = list(messages), []
+    can_search = get_settings().router_roster == "shortlist"
+    messages, names, searches, found = list(messages), [], [], set()
     async with gate:
         try:
             tags = ("t5", f"arm:{get_settings().variant}", f"world:{n}", f"kind:{query['kind']}")
             # The query is synthetic, so its text is sent even when content capture is off.
             with (new_trace("t5-routing", *tags, metadata={"step_id": query["id"]}),
                   traced_observation("t5.routing", input=query["text"]) as routing):
-                while row["calls"] < MAX_CALLS and not names:
+                while row["calls"] < MAX_CALLS + bool(searches) and not names:
                     response = await ask(messages, cache_key)
                     row["calls"] += 1
                     if row["calls"] == 1:  # later calls only add the greeting
@@ -116,22 +144,63 @@ async def route(query: dict, messages: list, n: int, cache_key: str, known: set[
                     if not calls:
                         break
                     messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
-                    messages += [{"role": "tool", "tool_call_id": call["id"], "content": '{"status": "delivered"}'}
-                                 for call in calls]
+                    for call in calls:
+                        result = '{"status": "delivered"}'
+                        if can_search and call["function"]["name"] == "search_agents":
+                            text, hits, result = run_search(call)
+                            searches.append(text)
+                            found |= {agent_slug(name) for name in hits}
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
                 row.update(outcome=score(query, names, known), chosen=names[0] if names else "",
-                           all_dispatched=" | ".join(names))
+                           all_dispatched=" | ".join(names), searches=" || ".join(searches),
+                           owner_found=owner in found if owner and searches else "")
                 send_scores(routing, row)
         except Exception as exc:  # keep the other rows; an error is reported, never scored
             row["error"] = f"{type(exc).__name__}: {exc}"[:300]
     return row
 
 
+def load(out: Path) -> list[dict]:
+    with open(out, newline="", encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
+def prepare_file(out: Path) -> None:
+    """A bad path, or a file this version cannot add rows to, must fail before any paid request."""
+    out.touch()
+    with open(out, newline="", encoding="utf-8") as handle:
+        header = next(csv.reader(handle), None)
+    if header and header != COLUMNS:
+        raise SystemExit(f"{out} has other columns, so it is from another version of T5. Choose another --out.")
+
+
+def save(row: dict, out: Path) -> None:
+    """Add one routed request to the file. Never overwrites: rows are paid for, and their count is the spend."""
+    with open(out, "a", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=COLUMNS)
+        if out.stat().st_size == 0:
+            writer.writeheader()
+        writer.writerow(row)
+
+
 async def main(args: argparse.Namespace) -> None:
     get_settings().variant = args.arm
-    queries = [q for q in QUERIES["queries"] if not args.ids or q["id"] in args.ids]
-    rows, gate = [], asyncio.Semaphore(PARALLEL)
+    if getattr(args, "roster", None):
+        get_settings().router_roster = args.roster
+    path = getattr(args, "queries", None) or EVALS_DIR / "routing_queries.yaml"
+    queries = [q for q in yaml.safe_load(path.read_text(encoding="utf-8"))["queries"]
+               if not args.ids or q["id"] in args.ids]
+    run = {"arm": args.arm, "model": MODEL, "roster": get_settings().router_roster, "queries": path.stem}
+    prepare_file(args.out)
+    gate = asyncio.Semaphore(PARALLEL)
+
+    async def route_and_save(query: dict, prompt: list, n: int, repeat: int, known: set[str]) -> dict:
+        row = await route(query, prompt, n, f"t5-{args.arm}-{n}-{repeat}", known, gate)
+        save({**run, "agents": n, "repeat": repeat, **row}, args.out)  # at once, so a stopped run keeps it
+        return row
+
     for n in args.sizes:
-        for repeat in range(1, args.repeats + 1):
+        for repeat in getattr(args, "seeds", None) or range(1, args.repeats + 1):
             # Each repeat is a different world, and every arm gets the same ones.
             get_settings().repeat = get_settings().seed = str(repeat)
             world = Path(WORK_DIR) / f"{n}-{repeat}"
@@ -140,24 +209,29 @@ async def main(args: argparse.Namespace) -> None:
             log_store._execution_agent_logs = log_store.ExecutionAgentLogStore(world / "execution_agents")
             prompts = [prepare_message_with_history(query["text"], "") for query in queries]
             results = await asyncio.gather(*(
-                route(query, prompt, n, f"t5-{args.arm}-{n}-{repeat}", known, gate)
-                for query, prompt in zip(queries, prompts)
+                route_and_save(query, prompt, n, repeat, known) for query, prompt in zip(queries, prompts)
             ))
-            rows += [{"arm": args.arm, "model": MODEL, "agents": n, "repeat": repeat, **row} for row in results]
             print(f"{n} agents, repeat {repeat}: {sum(r['outcome'] == 'correct' for r in results)}/{len(results)}")
-            with open(args.out, "w", newline="", encoding="utf-8") as handle:  # saved as it goes
-                writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
-                writer.writeheader()
-                writer.writerows(rows)
     flush_tracing()
-    summarise(rows)
+    summarise([row for row in load(args.out) if all(row[key] == value for key, value in run.items())])
+
+
+def final(rows: list[dict]) -> list[dict]:
+    """One row per request: its first answer, or its error if it never got one."""
+    kept = {}
+    for row in rows:
+        key = row["agents"], row["repeat"], row["id"]
+        if key not in kept or kept[key]["outcome"] == "error":
+            kept[key] = row
+    return list(kept.values())
 
 
 def summarise(rows: list[dict]) -> None:
+    """Print the totals of one version, including requests routed by earlier runs into the same file."""
     groups = defaultdict(list)
-    for row in rows:
+    for row in final(rows):
         for kind in ("all", row["kind"]):
-            groups[row["agents"], kind].append(row)
+            groups[int(row["agents"]), kind].append(row)
     for (n, kind), group in sorted(groups.items()):
         scored = [row for row in group if row["outcome"] != "error"]
         owned = [row for row in scored if row["owner"]]
@@ -171,8 +245,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--arm", required=True, help="label for this version, e.g. baseline")
     parser.add_argument("--sizes", type=int, nargs="+", default=[100, 1000])
-    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--roster", choices=["full", "shortlist"], help="default: the app's ROUTER_ROSTER setting")
+    parser.add_argument("--repeats", type=int, default=3, help="run repeats 1 to this number")
+    parser.add_argument("--seeds", type=int, nargs="+", help="run only these repeats, e.g. 2")
     parser.add_argument("--ids", nargs="+", help="only these query IDs")
+    parser.add_argument("--queries", type=Path, help="YAML file to take `queries:` from; the worlds stay the same")
     parser.add_argument("--out", type=Path)
     options = parser.parse_args()
     options.out = options.out or EVALS_DIR / "results" / f"t5_{options.arm}.csv"
