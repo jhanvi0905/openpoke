@@ -1,0 +1,82 @@
+"""What a T5 run sends to Langfuse, so the dashboard can split and filter it."""
+
+import argparse
+import asyncio
+import json
+import os
+
+import pytest
+
+from server.config import get_settings
+from server.openrouter_client import client as llm_client
+from server.services.execution import roster
+from test_tracing import exporter  # noqa: F401  (in-memory Langfuse client)
+
+TRACE_TAGS, TRACE_NAME = "langfuse.trace.tags", "langfuse.trace.name"
+
+
+@pytest.fixture()
+def run_query(exporter, monkeypatch, tmp_path):  # noqa: F811
+    """Run one T5 query against a router that greets the user, then picks ``agent``."""
+    environ = dict(os.environ)
+    from evals import run_t5  # sets environment variables for its own process when imported
+
+    os.environ.clear()
+    os.environ.update(environ)
+    spans, langfuse = exporter
+    settings = get_settings()
+    for name in ("variant", "repeat", "seed"):  # the run overwrites these; put them back afterwards
+        monkeypatch.setattr(settings, name, getattr(settings, name))
+    monkeypatch.setattr(roster, "_agent_roster", roster._agent_roster)
+
+    def run(query_id, agent, size=100):
+        replies = iter([("send_message_to_user", {"message": "On it."}),
+                        ("send_message_to_agent", {"agent_name": agent, "instructions": "Go."})])
+
+        async def answer(**_):
+            name, arguments = next(replies)
+            call = {"id": f"call_{name}", "function": {"name": name, "arguments": json.dumps(arguments)}}
+            return {"choices": [{"finish_reason": "tool_calls", "message": {"content": "", "tool_calls": [call]}}]}
+
+        monkeypatch.setattr(llm_client, "_post_chat_completion", answer)
+        asyncio.run(run_t5.main(argparse.Namespace(
+            arm="baseline", sizes=[size], repeats=1, ids=[query_id], out=tmp_path / "t5.csv")))
+        langfuse.flush()
+        return spans.get_finished_spans(), langfuse.scores
+
+    return run
+
+
+def test_a_routing_is_one_trace_tagged_with_arm_world_and_kind(run_query):
+    spans, _ = run_query("Q18", "Flight to Bangalore")
+
+    assert len({span.context.trace_id for span in spans}) == 1
+    assert sum(span.name == "llm.interaction" for span in spans) == 2
+    for span in spans:
+        assert span.attributes[TRACE_NAME] == "t5-routing"
+        assert {"arm:baseline", "world:100", "kind:paraphrase"} <= set(span.attributes[TRACE_TAGS])
+
+
+@pytest.mark.parametrize("query_id, agent, correct, duplicate", [
+    ("Q18", "Flight to Bangalore", 1, 0),
+    ("Q18", "Trip south PNR lookup", 0, 1),  # a new agent, although one already handles this
+    ("Q18", "Meera invoice 4821", 0, 0),
+    ("N01", "Meera Q2 pricing summary", 1, 0),  # no agent handles this, so a new one is right
+    ("N01", "Meera invoice 4821", 0, 0),
+])
+def test_each_trace_is_scored(run_query, query_id, agent, correct, duplicate):
+    spans, scores = run_query(query_id, agent)
+
+    assert {score["name"]: score["value"] for score in scores} == {
+        "routing_correct": correct, "duplicate_agent": duplicate, "active_agents_count": 100}
+    assert {score["trace_id"] for score in scores} == {format(spans[0].context.trace_id, "032x")}
+    assert {score["data_type"] for score in scores} == {"NUMERIC"}  # so charts can average them
+
+
+def test_a_failure_shows_the_query_its_owner_and_the_choice(run_query):
+    spans, _ = run_query("Q18", "Trip south PNR lookup")
+
+    [routing] = [span for span in spans if span.name == "t5.routing"]
+    assert "What's the PNR for my trip south next week?" in routing.attributes["langfuse.observation.input"]
+    assert json.loads(routing.attributes["langfuse.observation.output"]) == {
+        "should_pick": "Flight to Bangalore", "picked": "Trip south PNR lookup", "outcome": "duplicate"}

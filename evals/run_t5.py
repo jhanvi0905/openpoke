@@ -25,7 +25,7 @@ from evals.roster_gen import EVALS_DIR, QUERIES, make_world  # noqa: E402
 from server.agents.interaction_agent.agent import build_system_prompt, prepare_message_with_history  # noqa: E402
 from server.agents.interaction_agent.tools import get_tool_schemas  # noqa: E402
 from server.config import get_settings  # noqa: E402
-from server.observability import flush_tracing, new_trace  # noqa: E402
+from server.observability import flush_tracing, get_langfuse, new_trace, traced_observation  # noqa: E402
 from server.openrouter_client import OpenRouterError, request_chat_completion  # noqa: E402
 from server.services.execution import roster  # noqa: E402
 from server.services.execution.log_store import agent_slug  # noqa: E402
@@ -76,8 +76,20 @@ def score(query: dict, names: list[str], known: set[str]) -> str:
     return "wrong_agent" if slug in known else "duplicate"
 
 
-async def route(query: dict, messages: list, cache_key: str, known: set[str], gate: asyncio.Semaphore) -> dict:
-    """Run one query until the router's first dispatch."""
+def send_scores(routing, row: dict) -> None:
+    """Put the verdict on the trace. The query text is synthetic, so it is safe to send."""
+    verdict = {"should_pick": row["owner"] or "a new agent", "picked": row["chosen"], "outcome": row["outcome"]}
+    routing.update(output=verdict)
+    for name, value in {
+        "routing_correct": row["outcome"] == "correct",
+        "duplicate_agent": row["outcome"] == "duplicate",
+        "active_agents_count": row["agents_listed"],
+    }.items():
+        get_langfuse().create_score(name=name, value=float(value), data_type="NUMERIC", trace_id=routing.trace_id)
+
+
+async def route(query: dict, messages: list, n: int, cache_key: str, known: set[str], gate: asyncio.Semaphore) -> dict:
+    """Run one query, as one trace, until the router's first dispatch."""
     listed = re.search(r"<active_agents>\n(.*?)\n</active_agents>", messages[0]["content"], re.S).group(1)
     row = {"id": query["id"], "kind": query["kind"], "owner": query["owner"] or "", "chosen": "", "outcome": "error",
            "all_dispatched": "", "calls": 0, "agents_listed": listed.count("<agent "), "list_chars": len(listed),
@@ -85,7 +97,9 @@ async def route(query: dict, messages: list, cache_key: str, known: set[str], ga
     messages, names = list(messages), []
     async with gate:
         try:
-            with new_trace("t5-routing", "t5", f"arm={get_settings().variant}", metadata={"step_id": query["id"]}):
+            tags = ("t5", f"arm:{get_settings().variant}", f"world:{n}", f"kind:{query['kind']}")
+            with (new_trace("t5-routing", *tags, metadata={"step_id": query["id"]}),
+                  traced_observation("t5.routing", input=query["text"]) as routing):
                 while row["calls"] < MAX_CALLS and not names:
                     response = await ask(messages, cache_key)
                     row["calls"] += 1
@@ -102,8 +116,9 @@ async def route(query: dict, messages: list, cache_key: str, known: set[str], ga
                     messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
                     messages += [{"role": "tool", "tool_call_id": call["id"], "content": '{"status": "delivered"}'}
                                  for call in calls]
-            row.update(outcome=score(query, names, known), chosen=names[0] if names else "",
-                       all_dispatched=" | ".join(names))
+                row.update(outcome=score(query, names, known), chosen=names[0] if names else "",
+                           all_dispatched=" | ".join(names))
+                send_scores(routing, row)
         except Exception as exc:  # keep the other rows; an error is reported, never scored
             row["error"] = f"{type(exc).__name__}: {exc}"[:300]
     return row
@@ -122,7 +137,7 @@ async def main(args: argparse.Namespace) -> None:
             roster._agent_roster = roster.AgentRoster(world / "execution_agents" / "roster.json")
             prompts = [prepare_message_with_history(query["text"], "") for query in queries]
             results = await asyncio.gather(*(
-                route(query, prompt, f"t5-{args.arm}-{n}-{repeat}", known, gate)
+                route(query, prompt, n, f"t5-{args.arm}-{n}-{repeat}", known, gate)
                 for query, prompt in zip(queries, prompts)
             ))
             rows += [{"arm": args.arm, "model": MODEL, "agents": n, "repeat": repeat, **row} for row in results]
