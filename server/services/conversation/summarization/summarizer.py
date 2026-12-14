@@ -5,6 +5,7 @@ from typing import List, Optional, TYPE_CHECKING
 
 from ....config import get_settings
 from ....logging_config import logger
+from ....observability import estimate_tokens, new_trace, traced_observation
 from ....openrouter_client import OpenRouterError, request_chat_completion
 from .prompt_builder import SummaryPrompt, build_summarization_prompt
 from .state import LogEntry, SummaryState
@@ -36,6 +37,8 @@ async def _call_openrouter(prompt: SummaryPrompt, model: str, api_key: Optional[
                 messages=prompt.messages,
                 system=prompt.system_prompt,
                 api_key=api_key,
+                observation_name="llm.summarizer",
+                prompt_cache_key="summarizer",
             )
             choices = response.get("choices") or []
             if not choices:
@@ -107,7 +110,25 @@ async def summarize_conversation() -> bool:
         },
     )
 
-    summary_text = await _call_openrouter(prompt, settings.summarizer_model, settings.openrouter_api_key)
+    # Summarization is background maintenance scheduled from whichever turn wrote
+    # to the log. Give it its own trace (same session) so its cost and latency
+    # are not attributed to that turn and it never outlives its parent span.
+    with new_trace("summarize-conversation", "background", "summarization"):
+        with traced_observation(
+            name="update-working-memory",
+            as_type="chain",
+            metadata={
+                "entries_total": len(entries),
+                "unsummarized": len(unsummarized_entries),
+                "batch_size": len(batch),
+                "cutoff_index": cutoff_index,
+                "previous_summary_tokens_est": estimate_tokens(state.summary_text or ""),
+            },
+        ) as span:
+            summary_text = await _call_openrouter(
+                prompt, settings.summarizer_model, settings.openrouter_api_key
+            )
+            span.update(metadata={"summary_tokens_est": estimate_tokens(summary_text or "")})
     summary_body = summary_text if summary_text else state.summary_text
 
     refreshed_entries = _collect_entries(conversation_log)

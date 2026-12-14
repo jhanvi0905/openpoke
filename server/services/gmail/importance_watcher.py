@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone, timedelta
-from pathlib import Path
 from typing import List, Optional, TYPE_CHECKING
 
 from .client import execute_gmail_tool, get_active_gmail_user_id
 from .processing import EmailTextCleaner, ProcessedEmail, parse_gmail_fetch_response
 from .seen_store import GmailSeenStore
 from .importance_classifier import classify_email_importance
+from ...config import DATA_DIR
 from ...logging_config import logger
+from ...observability import new_trace, traced_observation
+from ...trace_ids import hash_message_id, hash_thread_id, participants_in
 from ...utils.timezones import convert_to_user_timezone
 
 
@@ -31,8 +33,7 @@ DEFAULT_MAX_RESULTS = 50
 DEFAULT_SEEN_LIMIT = 300
 
 
-_DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
-_DEFAULT_SEEN_PATH = _DATA_DIR / "gmail_seen.json"
+_DEFAULT_SEEN_PATH = DATA_DIR / "gmail_seen.json"
 
 
 class ImportantEmailWatcher:
@@ -198,13 +199,10 @@ class ImportantEmailWatcher:
         processed_ids: List[str] = [email.id for email in aged_emails]
 
         for email in eligible_emails:
-            summary = await classify_email_importance(email)
+            surfaced = await self._check_email(email)
             processed_ids.append(email.id)
-            if not summary:
-                continue
-
-            summaries_sent += 1
-            await self._dispatch_summary(summary)
+            if surfaced:
+                summaries_sent += 1
 
         if processed_ids:
             self._seen_store.mark_seen(processed_ids)
@@ -218,6 +216,31 @@ class ImportantEmailWatcher:
             },
         )
         self._complete_poll(user_now)
+
+    async def _check_email(self, email: ProcessedEmail) -> bool:
+        """Classify one email and surface it if important: one trace per email."""
+
+        with new_trace("email-importance-check", "email-watcher"):
+            with traced_observation(
+                name="check-email-importance",
+                as_type="chain",
+                # Hashed IDs only; the email itself stays off the trace.
+                input={
+                    "message_id": hash_message_id(email.id),
+                    "thread_id": hash_thread_id(email.thread_id),
+                },
+                metadata={
+                    "thread_id": hash_thread_id(email.thread_id),
+                    "participants": participants_in(
+                        {"sender": email.sender, "recipient": email.recipient}
+                    ),
+                },
+            ) as span:
+                summary = await classify_email_importance(email)
+                if summary:
+                    await self._dispatch_summary(summary)
+                span.update(output={"surfaced": bool(summary)})
+                return bool(summary)
 
     async def _dispatch_summary(self, summary: str) -> None:
         runtime = _resolve_interaction_runtime()

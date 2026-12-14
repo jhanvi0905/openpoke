@@ -2,6 +2,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from ..models import ChatHistoryClearResponse, ChatHistoryResponse, ChatRequest
+from ..observability import rotate_session_id
 from ..services import get_conversation_log, get_trigger_service, handle_chat_request
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -41,6 +42,9 @@ def clear_history() -> ChatHistoryClearResponse:
     # Clear stored triggers
     trigger_service = get_trigger_service()
     trigger_service.clear_all()
+
+    # New conversation -> new Langfuse session
+    rotate_session_id()
 
     return ChatHistoryClearResponse()
 

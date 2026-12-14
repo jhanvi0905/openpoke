@@ -2,12 +2,15 @@
 
 import asyncio
 import json
+import time
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from ...logging_config import logger
+from ...observability import estimate_tokens, start_turn_work
 from ...services.conversation import get_conversation_log
-from ...services.execution import get_agent_roster, get_execution_agent_logs
+from ...services.execution import find_similar_name, get_agent_roster, get_execution_agent_logs
+from ...trace_ids import ids_in_text
 from ..execution_agent.batch_manager import ExecutionBatchManager
 
 
@@ -19,6 +22,9 @@ class ToolResult:
     payload: Any = None
     user_message: Optional[str] = None
     recorded_reply: bool = False
+    draft_shown: bool = False
+    # Tracing-only details; never sent back to the LLM.
+    trace_info: Optional[Dict[str, Any]] = None
 
 # Tool schemas for OpenRouter
 TOOL_SCHEMAS = [
@@ -109,24 +115,49 @@ _EXECUTION_BATCH_MANAGER = ExecutionBatchManager()
 
 
 # Create or reuse execution agent and dispatch instructions asynchronously
-def send_message_to_agent(agent_name: str, instructions: str) -> ToolResult:
-    """Send instructions to an execution agent."""
+def send_message_to_agent(
+    agent_name: str, instructions: str, *, tool_call_id: Optional[str] = None
+) -> ToolResult:
+    """Send instructions to an execution agent (``tool_call_id`` is only traced)."""
     roster = get_agent_roster()
     roster.load()
-    existing_agents = set(roster.get_agents())
+    existing_agents = roster.get_agents()
     is_new = agent_name not in existing_agents
+
+    logs = get_execution_agent_logs()
+    similar_name = find_similar_name(agent_name, existing_agents) if is_new else None
+    trace_info: Dict[str, Any] = {
+        "tool_call_id": tool_call_id,
+        "requested_name": agent_name,
+        "resolved_agent": agent_name,  # the app uses the requested name as is
+        "decision": "create" if is_new else "reuse",
+        "roster_size": len(existing_agents),
+        # 1-based place in the list the model was shown; None for a new agent.
+        "roster_position": None if is_new else existing_agents.index(agent_name) + 1,
+        "flag_possible_duplicate": similar_name is not None,
+        "similar_existing_name": similar_name,
+        "ids_passed": ids_in_text(instructions),
+        "instructions_tokens_est": estimate_tokens(instructions),
+    }
+    run_info = {
+        "tool_call_id": tool_call_id,
+        "is_new_agent": is_new,
+        "prior_requests": logs.count_requests(agent_name),
+    }
 
     if is_new:
         roster.add_agent(agent_name)
 
-    get_execution_agent_logs().record_request(agent_name, instructions)
+    logs.record_request(agent_name, instructions)
 
     action = "Created" if is_new else "Reused"
     logger.info(f"{action} agent: {agent_name}")
 
     async def _execute_async() -> None:
         try:
-            result = await _EXECUTION_BATCH_MANAGER.execute_agent(agent_name, instructions)
+            result = await _EXECUTION_BATCH_MANAGER.execute_agent(
+                agent_name, instructions, dispatch_info=run_info, queued_at=queued_at, turn_id=turn_id
+            )
             status = "SUCCESS" if result.success else "FAILED"
             logger.info(f"Agent '{agent_name}' completed: {status}")
         except Exception as exc:  # pragma: no cover - defensive
@@ -138,6 +169,8 @@ def send_message_to_agent(agent_name: str, instructions: str) -> ToolResult:
         logger.error("No running event loop available for async execution")
         return ToolResult(success=False, payload={"error": "No event loop available"})
 
+    queued_at = time.monotonic()
+    turn_id = start_turn_work()  # before the task starts, so the turn cannot look finished
     loop.create_task(_execute_async())
 
     return ToolResult(
@@ -147,6 +180,7 @@ def send_message_to_agent(agent_name: str, instructions: str) -> ToolResult:
             "agent_name": agent_name,
             "new_agent_created": is_new,
         },
+        trace_info=trace_info,
     )
 
 
@@ -186,6 +220,7 @@ def send_draft(
             "subject": subject,
         },
         recorded_reply=True,
+        draft_shown=True,
     )
 
 
@@ -215,7 +250,7 @@ def get_tool_schemas():
 
 
 # Route tool calls to appropriate handlers with argument validation and error handling
-def handle_tool_call(name: str, arguments: Any) -> ToolResult:
+def handle_tool_call(name: str, arguments: Any, tool_call_id: Optional[str] = None) -> ToolResult:
     """Handle tool calls from interaction agent."""
     try:
         if isinstance(arguments, str):
@@ -226,7 +261,7 @@ def handle_tool_call(name: str, arguments: Any) -> ToolResult:
             return ToolResult(success=False, payload={"error": "Invalid arguments format"})
 
         if name == "send_message_to_agent":
-            return send_message_to_agent(**args)
+            return send_message_to_agent(**args, tool_call_id=tool_call_id)
         if name == "send_message_to_user":
             return send_message_to_user(**args)
         if name == "send_draft":

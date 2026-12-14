@@ -28,6 +28,9 @@ def _load_env_file() -> None:
 _load_env_file()
 
 
+# Where runtime state lives. Overridable so tests never touch the real data.
+DATA_DIR = Path(os.getenv("OPENPOKE_DATA_DIR") or Path(__file__).resolve().parent / "data")
+
 DEFAULT_APP_NAME = "OpenPoke Server"
 DEFAULT_APP_VERSION = "0.3.0"
 
@@ -37,6 +40,15 @@ def _env_int(name: str, fallback: int) -> int:
         return int(os.getenv(name, str(fallback)))
     except (TypeError, ValueError):
         return fallback
+
+
+def _env_flag(name: str) -> bool:
+    return (os.getenv(name) or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+_INTERACTION_MODEL = os.getenv("OPENPOKE_INTERACTION_MODEL") or "anthropic/claude-sonnet-4"
+# Every other LLM call: execution agents, email search, summaries, importance checks.
+_EXECUTION_MODEL = os.getenv("OPENPOKE_EXECUTION_MODEL") or "anthropic/claude-sonnet-4"
 
 
 class Settings(BaseModel):
@@ -50,22 +62,38 @@ class Settings(BaseModel):
     server_host: str = Field(default=os.getenv("OPENPOKE_HOST", "0.0.0.0"))
     server_port: int = Field(default=_env_int("OPENPOKE_PORT", 8001))
 
-    # LLM model selection
-    interaction_agent_model: str = Field(default="anthropic/claude-sonnet-4")
-    execution_agent_model: str = Field(default="anthropic/claude-sonnet-4")
-    execution_agent_search_model: str = Field(default="anthropic/claude-sonnet-4")
-    summarizer_model: str = Field(default="anthropic/claude-sonnet-4")
-    email_classifier_model: str = Field(default="anthropic/claude-sonnet-4")
+    # LLM provider (any OpenAI-compatible API) and model selection
+    openrouter_base_url: str = Field(default=os.getenv("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1")
+    interaction_agent_model: str = Field(default=_INTERACTION_MODEL)
+    execution_agent_model: str = Field(default=_EXECUTION_MODEL)
+    execution_agent_search_model: str = Field(default=_EXECUTION_MODEL)
+    summarizer_model: str = Field(default=_EXECUTION_MODEL)
+    email_classifier_model: str = Field(default=_EXECUTION_MODEL)
 
     # Credentials / integrations
     openrouter_api_key: Optional[str] = Field(default=os.getenv("OPENROUTER_API_KEY"))
     composio_gmail_auth_config_id: Optional[str] = Field(default=os.getenv("COMPOSIO_GMAIL_AUTH_CONFIG_ID"))
     composio_api_key: Optional[str] = Field(default=os.getenv("COMPOSIO_API_KEY"))
 
+    # Test runs: only Gmail reads and drafts are real; sends report success but go nowhere.
+    # Anything but a clear "off" blocks, so a typo can never let real emails out.
+    block_sends: bool = Field(
+        default=(os.getenv("OPENPOKE_BLOCK_SENDS") or "0").strip().lower() not in {"0", "false", "no", "off"}
+    )
+
     # HTTP behaviour
     cors_allow_origins_raw: str = Field(default=os.getenv("OPENPOKE_CORS_ALLOW_ORIGINS", "*"))
     enable_docs: bool = Field(default=os.getenv("OPENPOKE_ENABLE_DOCS", "1") != "0")
     docs_url: Optional[str] = Field(default=os.getenv("OPENPOKE_DOCS_URL", "/docs"))
+
+    # Tracing: also send prompts, replies and tool payloads (ignored in production)
+    trace_content: bool = Field(default=_env_flag("OPENPOKE_TRACE_CONTENT"))
+
+    # Version of the code or prompts under test; labels every trace
+    variant: str = Field(default=os.getenv("OPENPOKE_VARIANT") or "baseline")
+    # Which repeat of a test run this is, and the test data it used; tagged on every trace when set
+    repeat: Optional[str] = Field(default=os.getenv("OPENPOKE_REPEAT") or None)
+    seed: Optional[str] = Field(default=os.getenv("OPENPOKE_SEED") or None)
 
     # Summarisation controls
     conversation_summary_threshold: int = Field(default=100)

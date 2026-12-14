@@ -1,11 +1,42 @@
 """Simple agent roster management - just a list of agent names."""
 
+import difflib
 import json
 import fcntl
+import re
 import time
 from pathlib import Path
+from typing import Iterable, Optional
 
+from ...config import DATA_DIR
 from ...logging_config import logger
+
+
+SIMILAR_NAME_THRESHOLD = 0.8
+
+
+def find_similar_name(name: str, existing: Iterable[str]) -> Optional[str]:
+    """Return an existing roster name that looks like a near-duplicate of ``name``."""
+
+    target = _normalize_name(name)
+    if not target:
+        return None
+    best: Optional[str] = None
+    best_score = 0.0
+    for candidate in existing:
+        if candidate == name:
+            continue
+        normalized = _normalize_name(candidate)
+        if not normalized:
+            continue
+        score = 1.0 if normalized == target else difflib.SequenceMatcher(None, target, normalized).ratio()
+        if score >= SIMILAR_NAME_THRESHOLD and score > best_score:
+            best, best_score = candidate, score
+    return best
+
+
+def _normalize_name(name: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).split())
 
 
 class AgentRoster:
@@ -81,8 +112,7 @@ class AgentRoster:
             logger.warning(f"Failed to clear roster.json: {exc}")
 
 
-_DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
-_ROSTER_PATH = _DATA_DIR / "execution_agents" / "roster.json"
+_ROSTER_PATH = DATA_DIR / "execution_agents" / "roster.json"
 
 _agent_roster = AgentRoster(_ROSTER_PATH)
 

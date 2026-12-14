@@ -5,6 +5,7 @@ from typing import List, Optional, Dict, Any
 
 from ...services.execution import get_execution_agent_logs
 from ...logging_config import logger
+from ...observability import prompt_version
 
 
 # Load system prompt template from file
@@ -27,6 +28,9 @@ You have access to Gmail tools to help complete your tasks. When given instructi
 3. Provide clear status updates on your actions
 
 Be thorough, accurate, and efficient in your execution."""
+
+# Hash of the template, so every agent shares a version until the wording changes.
+PROMPT_VERSION = prompt_version(SYSTEM_PROMPT_TEMPLATE)
 
 
 class ExecutionAgent:
