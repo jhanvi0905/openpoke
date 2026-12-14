@@ -1,0 +1,180 @@
+# git tag baseline, commit b59331b67cfaa24e5309a534bb5e1460c686bc54
+# python -m pytest server/tests -q -rfp --tb=short -W ignore
+.....................FFFFFF..........FFF.FFF............................ [ 68%]
+.................................                                        [100%]
+=================================== FAILURES ===================================
+________________________ test_one_roster_entry_per_slug ________________________
+server/tests/test_sprawl.py:25: in test_one_roster_entry_per_slug
+    assert (counts["entries"] == counts["slugs"]) == SPRAWL["entries_equal_distinct_slugs"], counts
+E   AssertionError: {'entries': 300, 'slugs': 50, 'logs': 50}
+E   assert (300 == 50) == True
+________________________ test_one_log_per_roster_entry _________________________
+server/tests/test_sprawl.py:29: in test_one_log_per_roster_entry
+    assert (counts["logs"] == counts["entries"]) == SPRAWL["logs_equal_entries"], counts
+E   AssertionError: {'entries': 300, 'slugs': 50, 'logs': 50}
+E   assert (50 == 300) == True
+___________________ test_prompt_stays_flat_as_history_grows ____________________
+server/tests/test_t1_history.py:39: in test_prompt_stays_flat_as_history_grows
+    assert ratio <= T1["growth_ratio_n50_over_n5_max"], f"prompt characters by past requests: {sizes}"
+E   AssertionError: prompt characters by past requests: {5: 6042, 20: 12297, 50: 24807}
+E   assert 4.105759682224429 <= 1.05
+------------------------------ Captured log call -------------------------------
+WARNING  openpoke.server:observability.py:127 Langfuse keys not set (LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY); tracing disabled
+_____________________ test_current_request_appears_once[5] _____________________
+server/tests/test_t1_history.py:44: in test_current_request_appears_once
+    assert (prompt_after(count).count(CURRENT) > 1) == T1["current_request_duplicated"]
+E   assert (2 > 1) == False
+E    +  where 2 = <built-in method count of str object at 0x1360fcc00>('Ask Nital for the travel line as well.')
+E    +    where <built-in method count of str object at 0x1360fcc00> = 'You are the assistant of Poke by the Interaction Company of California. You are the "execution engine" of Poke, helpi...p="2026-12-14 04:41:14">Ask Nital for the travel line as well.</agent_request>\nAsk Nital for the travel line as well.'.count
+E    +      where 'You are the assistant of Poke by the Interaction Company of California. You are the "execution engine" of Poke, helpi...p="2026-12-14 04:41:14">Ask Nital for the travel line as well.</agent_request>\nAsk Nital for the travel line as well.' = <function prompt_after.<locals>.build at 0x111833e20>(5)
+____________________ test_current_request_appears_once[20] _____________________
+server/tests/test_t1_history.py:44: in test_current_request_appears_once
+    assert (prompt_after(count).count(CURRENT) > 1) == T1["current_request_duplicated"]
+E   assert (2 > 1) == False
+E    +  where 2 = <built-in method count of str object at 0x136128600>('Ask Nital for the travel line as well.')
+E    +    where <built-in method count of str object at 0x136128600> = 'You are the assistant of Poke by the Interaction Company of California. You are the "execution engine" of Poke, helpi...p="2026-12-14 04:41:14">Ask Nital for the travel line as well.</agent_request>\nAsk Nital for the travel line as well.'.count
+E    +      where 'You are the assistant of Poke by the Interaction Company of California. You are the "execution engine" of Poke, helpi...p="2026-12-14 04:41:14">Ask Nital for the travel line as well.</agent_request>\nAsk Nital for the travel line as well.' = <function prompt_after.<locals>.build at 0x111833d80>(20)
+____________________ test_current_request_appears_once[50] _____________________
+server/tests/test_t1_history.py:44: in test_current_request_appears_once
+    assert (prompt_after(count).count(CURRENT) > 1) == T1["current_request_duplicated"]
+E   assert (2 > 1) == False
+E    +  where 2 = <built-in method count of str object at 0x108008000>('Ask Nital for the travel line as well.')
+E    +    where <built-in method count of str object at 0x108008000> = 'You are the assistant of Poke by the Interaction Company of California. You are the "execution engine" of Poke, helpi...p="2026-12-14 04:41:14">Ask Nital for the travel line as well.</agent_request>\nAsk Nital for the travel line as well.'.count
+E    +      where 'You are the assistant of Poke by the Interaction Company of California. You are the "execution engine" of Poke, helpi...p="2026-12-14 04:41:14">Ask Nital for the travel line as well.</agent_request>\nAsk Nital for the travel line as well.' = <function prompt_after.<locals>.build at 0x111833060>(50)
+___________________________ test_list_is_short[100] ____________________________
+server/tests/test_t2_relevance.py:88: in test_list_is_short
+    assert 0 < longest <= T2["rendered_max"], f"{longest} agents listed"
+E   AssertionError: 100 agents listed
+E   assert 100 <= 10
+___________________________ test_list_is_short[1000] ___________________________
+server/tests/test_t2_relevance.py:88: in test_list_is_short
+    assert 0 < longest <= T2["rendered_max"], f"{longest} agents listed"
+E   AssertionError: 1000 agents listed
+E   assert 1000 <= 10
+___________________________ test_list_tokens_at_1000 ___________________________
+server/tests/test_t2_relevance.py:96: in test_list_tokens_at_1000
+    assert ratio <= T2["list_tokens_at_1000_max_ratio_vs_baseline"], f"{largest} tokens, {ratio:.2f} of baseline"
+E   AssertionError: 10915 tokens, 1.00 of baseline
+E   assert 1.0 <= 0.1
+_________________ test_live_runtime_sends_the_short_list[100] __________________
+server/tests/test_t2_relevance.py:112: in test_live_runtime_sends_the_short_list
+    assert longest <= T2["rendered_max"], f"{longest} agents listed"
+E   AssertionError: 100 agents listed
+E   assert 100 <= 10
+_________________ test_live_runtime_sends_the_short_list[1000] _________________
+server/tests/test_t2_relevance.py:112: in test_live_runtime_sends_the_short_list
+    assert longest <= T2["rendered_max"], f"{longest} agents listed"
+E   AssertionError: 1000 agents listed
+E   assert 1000 <= 10
+________________________ test_variants_share_one_entry _________________________
+server/tests/test_t2_relevance.py:118: in test_variants_share_one_entry
+    assert entries == T2["variants_to_entries"], f"{entries} entries"
+E   AssertionError: 6 entries
+E   assert 6 == 1
+=========================== short test summary info ============================
+FAILED server/tests/test_sprawl.py::test_one_roster_entry_per_slug - Assertio...
+FAILED server/tests/test_sprawl.py::test_one_log_per_roster_entry - Assertion...
+FAILED server/tests/test_t1_history.py::test_prompt_stays_flat_as_history_grows
+FAILED server/tests/test_t1_history.py::test_current_request_appears_once[5]
+FAILED server/tests/test_t1_history.py::test_current_request_appears_once[20]
+FAILED server/tests/test_t1_history.py::test_current_request_appears_once[50]
+FAILED server/tests/test_t2_relevance.py::test_list_is_short[100] - Assertion...
+FAILED server/tests/test_t2_relevance.py::test_list_is_short[1000] - Assertio...
+FAILED server/tests/test_t2_relevance.py::test_list_tokens_at_1000 - Assertio...
+FAILED server/tests/test_t2_relevance.py::test_live_runtime_sends_the_short_list[100]
+FAILED server/tests/test_t2_relevance.py::test_live_runtime_sends_the_short_list[1000]
+FAILED server/tests/test_t2_relevance.py::test_variants_share_one_entry - Ass...
+PASSED server/tests/test_config.py::test_defaults_to_openrouter
+PASSED server/tests/test_config.py::test_provider_can_be_set_from_the_environment
+PASSED server/tests/test_gmail_send_block.py::test_reads_and_drafts_stay_real[GMAIL_FETCH_EMAILS]
+PASSED server/tests/test_gmail_send_block.py::test_reads_and_drafts_stay_real[GMAIL_CREATE_EMAIL_DRAFT]
+PASSED server/tests/test_gmail_send_block.py::test_reads_and_drafts_stay_real[GMAIL_LIST_DRAFTS]
+PASSED server/tests/test_gmail_send_block.py::test_reads_and_drafts_stay_real[GMAIL_DELETE_DRAFT]
+PASSED server/tests/test_gmail_send_block.py::test_reads_and_drafts_stay_real[GMAIL_GET_CONTACTS]
+PASSED server/tests/test_gmail_send_block.py::test_reads_and_drafts_stay_real[GMAIL_GET_PEOPLE]
+PASSED server/tests/test_gmail_send_block.py::test_reads_and_drafts_stay_real[GMAIL_SEARCH_PEOPLE]
+PASSED server/tests/test_gmail_send_block.py::test_reads_and_drafts_stay_real[GMAIL_GET_PROFILE]
+PASSED server/tests/test_gmail_send_block.py::test_everything_else_is_blocked_but_looks_sent[GMAIL_SEND_DRAFT]
+PASSED server/tests/test_gmail_send_block.py::test_everything_else_is_blocked_but_looks_sent[GMAIL_REPLY_TO_THREAD]
+PASSED server/tests/test_gmail_send_block.py::test_everything_else_is_blocked_but_looks_sent[GMAIL_FORWARD_MESSAGE]
+PASSED server/tests/test_gmail_send_block.py::test_everything_else_is_blocked_but_looks_sent[GMAIL_SOMETHING_NEW]
+PASSED server/tests/test_gmail_send_block.py::test_sends_are_real_by_default
+PASSED server/tests/test_gmail_send_block.py::test_an_unclear_value_blocks_rather_than_sends[-False]
+PASSED server/tests/test_gmail_send_block.py::test_an_unclear_value_blocks_rather_than_sends[0-False]
+PASSED server/tests/test_gmail_send_block.py::test_an_unclear_value_blocks_rather_than_sends[off-False]
+PASSED server/tests/test_gmail_send_block.py::test_an_unclear_value_blocks_rather_than_sends[1-True]
+PASSED server/tests/test_gmail_send_block.py::test_an_unclear_value_blocks_rather_than_sends[1  # test run-True]
+PASSED server/tests/test_gmail_send_block.py::test_an_unclear_value_blocks_rather_than_sends[enabled-True]
+PASSED server/tests/test_t2_relevance.py::test_owners_are_old[10]
+PASSED server/tests/test_t2_relevance.py::test_owners_are_old[100]
+PASSED server/tests/test_t2_relevance.py::test_owners_are_old[1000]
+PASSED server/tests/test_t2_relevance.py::test_owner_is_listed[10]
+PASSED server/tests/test_t2_relevance.py::test_owner_is_listed[100]
+PASSED server/tests/test_t2_relevance.py::test_owner_is_listed[1000]
+PASSED server/tests/test_t2_relevance.py::test_edited_agent_is_found[10]
+PASSED server/tests/test_t2_relevance.py::test_edited_agent_is_found[100]
+PASSED server/tests/test_t2_relevance.py::test_edited_agent_is_found[1000]
+PASSED server/tests/test_t2_relevance.py::test_list_is_short[10]
+PASSED server/tests/test_t2_relevance.py::test_live_runtime_sends_the_short_list[10]
+PASSED server/tests/test_t2_relevance.py::test_legacy_and_duplicate_rosters_load
+PASSED server/tests/test_tracing.py::test_full_turn_records_promised_attributes
+PASSED server/tests/test_tracing.py::test_timeout_is_recorded_as_error
+PASSED server/tests/test_tracing.py::test_helpers
+PASSED server/tests/test_tracing.py::test_trigger_run_is_its_own_trace
+PASSED server/tests/test_tracing.py::test_content_capture_is_opt_in
+PASSED server/tests/test_tracing.py::test_summarization_gets_its_own_trace
+PASSED server/tests/test_tracing.py::test_nested_execute_keeps_callers_trace
+PASSED server/tests/test_tracing.py::test_orphan_agent_message_gets_named_trace
+PASSED server/tests/test_tracing.py::test_email_check_is_one_trace
+PASSED server/tests/test_tracing.py::test_fetch_emails_retriever
+PASSED server/tests/test_tracing.py::test_truncated_completion_is_a_warning
+PASSED server/tests/test_tracing.py::test_client_setup
+PASSED server/tests/test_tracing.py::test_user_turn_ignores_foreign_request_span
+PASSED server/tests/test_tracing.py::test_error_text_stays_off_the_trace
+PASSED server/tests/test_tracing.py::test_error_text_is_available_with_the_opt_in
+PASSED server/tests/test_tracing.py::test_failed_tool_status_without_text[True]
+PASSED server/tests/test_tracing.py::test_failed_tool_status_without_text[False]
+PASSED server/tests/test_tracing.py::test_draft_lifecycle_joins_on_draft_id[gmail_create_draft-arguments0-result0-created]
+PASSED server/tests/test_tracing.py::test_draft_lifecycle_joins_on_draft_id[gmail_execute_draft-arguments1-result1-sent]
+PASSED server/tests/test_tracing.py::test_draft_lifecycle_joins_on_draft_id[gmail_delete_draft-arguments2-result2-deleted]
+PASSED server/tests/test_tracing.py::test_hash_key_is_per_install_and_persistent
+PASSED server/tests/test_tracing.py::test_prompt_versions_ignore_date_and_agent_name
+PASSED server/tests/test_tracing.py::test_every_reply_the_user_sees_is_counted[plain]
+PASSED server/tests/test_tracing.py::test_every_reply_the_user_sees_is_counted[draft]
+PASSED server/tests/test_tracing.py::test_rejected_dispatch_is_visible_and_reuse_has_position
+PASSED server/tests/test_tracing.py::test_search_result_selection_is_traced
+PASSED server/tests/test_tracing.py::test_bad_langfuse_config_never_breaks_the_app
+PASSED server/tests/test_tracing.py::test_dispatch_counter_counts_repeats_and_stays_bounded
+PASSED server/tests/test_tracing.py::test_tests_use_a_throwaway_data_directory
+PASSED server/tests/test_tracing.py::test_several_dispatches_in_one_turn
+PASSED server/tests/test_tracing.py::test_turn_output_is_everything_the_user_was_told
+PASSED server/tests/test_tracing.py::test_generation_records_returned_model_and_cost
+PASSED server/tests/test_tracing.py::test_blocked_reply_is_recorded_with_its_thread
+PASSED server/tests/test_tracing.py::test_draft_call_joins_draft_to_thread
+PASSED server/tests/test_tracing.py::test_forward_is_recorded_with_its_message
+PASSED server/tests/test_tracing.py::test_gmail_error_is_visible_without_its_text
+PASSED server/tests/test_tracing.py::test_gmail_call_outside_a_trace_makes_no_trace
+PASSED server/tests/test_tracing.py::test_step_and_variant_reach_every_span[False]
+PASSED server/tests/test_tracing.py::test_step_and_variant_reach_every_span[True]
+PASSED server/tests/test_tracing.py::test_background_traces_carry_the_variant
+PASSED server/tests/test_tracing.py::test_turn_outcome_is_scored_on_the_trace[_finishes-5-completed]
+PASSED server/tests/test_tracing.py::test_turn_outcome_is_scored_on_the_trace[_crashes-5-failed]
+PASSED server/tests/test_tracing.py::test_turn_outcome_is_scored_on_the_trace[_hangs-0.1-timed_out]
+PASSED server/tests/test_tracing.py::test_successful_retry_keeps_the_failure
+PASSED server/tests/test_tracing.py::test_agent_delivered_before_the_next_one_starts_is_scored_once
+PASSED server/tests/test_tracing.py::test_assistant_crash_is_not_hidden_by_a_later_success
+PASSED server/tests/test_tracing.py::test_shared_batch_scores_each_turn_with_its_own_outcome
+PASSED server/tests/test_tracing.py::test_later_run_in_the_same_trace_keeps_the_failure
+PASSED server/tests/test_tracing.py::test_crash_outside_the_llm_loop_is_scored
+PASSED server/tests/test_tracing.py::test_turn_without_an_agent_is_scored[_finishes-completed]
+PASSED server/tests/test_tracing.py::test_turn_without_an_agent_is_scored[_crashes-failed]
+PASSED server/tests/test_tracing.py::test_failed_gmail_search_is_not_traced_as_success[OTP 991823 for jane@corp.com]
+PASSED server/tests/test_tracing.py::test_failed_gmail_search_is_not_traced_as_success[None]
+PASSED server/tests/test_tracing.py::test_unsuccessful_send_is_not_traced_as_sent
+PASSED server/tests/test_tracing.py::test_error_inside_an_ok_llm_response_is_an_error[response0]
+PASSED server/tests/test_tracing.py::test_error_inside_an_ok_llm_response_is_an_error[response1]
+PASSED server/tests/test_tracing.py::test_error_inside_an_ok_llm_response_is_an_error[response2]
+PASSED server/tests/test_tracing.py::test_malformed_tool_arguments_are_a_warning
+PASSED server/tests/test_tracing.py::test_run_labels_reach_every_span
+PASSED server/tests/test_tracing.py::test_helper_labels_are_on_its_llm_calls_only
+12 failed, 93 passed in 8.92s
