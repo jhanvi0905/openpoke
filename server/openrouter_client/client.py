@@ -67,6 +67,7 @@ async def request_chat_completion(
     prompt_cache_key: Optional[str] = None,
     prompt_version: Optional[str] = None,
     trace_metadata: Optional[Dict[str, Any]] = None,
+    temperature: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Request a chat completion and return the raw JSON payload.
 
@@ -83,6 +84,8 @@ async def request_chat_completion(
     ``prompt_cache_key`` groups requests that share a prompt prefix. The
     provider only reuses a cached prefix across differing requests when they
     carry the same key (measured: 0 vs ~7.7k cached tokens on a 7.8k prompt).
+
+    ``temperature`` is for evals; the app leaves it unset, so the provider's default applies.
     """
 
     version = prompt_version or (_prompt_version(system) if system else None)
@@ -110,6 +113,7 @@ async def request_chat_completion(
             tools=tools,
             base_url=base_url,
             prompt_cache_key=prompt_cache_key,
+            temperature=temperature,
         )
         usage = usage_from_response(response)
         choice = (response.get("choices") or [{}])[0] or {}
@@ -164,6 +168,7 @@ async def _post_chat_completion(
     tools: Optional[List[Dict[str, Any]]],
     base_url: str,
     prompt_cache_key: Optional[str] = None,
+    temperature: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Send the HTTP request and return the raw JSON payload."""
 
@@ -176,6 +181,8 @@ async def _post_chat_completion(
         payload["tools"] = tools
     if prompt_cache_key:
         payload["prompt_cache_key"] = prompt_cache_key
+    if temperature is not None:
+        payload["temperature"] = temperature
 
     url = f"{base_url.rstrip('/')}/chat/completions"
 
