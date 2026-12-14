@@ -70,4 +70,4 @@ Not tested yet:
 - Four answers counted as right differ from the agent's name only in capital letters. Today's app would treat those as new agents.
 - The experiment allowed 8 model calls per request and the baseline allowed 3, because a search needs its own turn.
 
-Code, results and instructions: [evals/experiments/agent_search](../../evals/experiments/agent_search/README.md).
+Experiments: [`stricter_rule`](../../evals/experiments/stricter_rule.py) is "Rule only" here, and [`bm25_search`](../../evals/experiments/bm25_search.py) is "BM25 search". Results and instructions: [evals](../../evals/README.md).

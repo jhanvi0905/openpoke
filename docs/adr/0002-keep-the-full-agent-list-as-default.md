@@ -69,4 +69,4 @@ Not tested. Use new queries, because these 24 have now been used for several des
 2. Combine the short list with a stricter reuse rule. This run does not show what that would do.
 3. List the agents used last, rather than those created last.
 
-Results: [short list](../../evals/results/t5_shortlist.csv), [held-out](../../evals/results/t5_shortlist_held_out.csv), [same-item rule](../../evals/experiments/agent_search/results_same_item.csv).
+Experiments: [`same_item`](../../evals/experiments/same_item.py) and [`short_list`](../../evals/experiments/short_list.py), whose results include the two held-out requests. Results and instructions: [evals](../../evals/README.md).

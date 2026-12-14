@@ -1,0 +1,26 @@
+# Routing experiments
+
+These test which agent the router picks for a request (the live routing test, T5). One runner tests every idea, so only the idea differs between two results. People, tasks and agents are synthetic.
+
+| What | Where |
+|---|---|
+| How to run, practise, or repeat one errored request | `python -m evals.run --help` |
+| Results against the targets, no API key needed | `python -m evals.report` |
+| Targets, agent sizes and repeats | [gates.yaml](gates.yaml) |
+| What each experiment changes | [experiments/](experiments) |
+| Every answer the router gave | [results/](results), one file per experiment |
+| What was decided, and why | [docs/adr/](../docs/adr) |
+
+## Add an experiment
+
+1. Add `experiments/<name>.py` with only what differs from the app. [experiments/\_\_init\_\_.py](experiments/__init__.py) lists the four things it can change, and what to do if an idea needs a fifth.
+2. Run it with `--practice`. This is free.
+3. Commit it, so that each row records the version it tested. Then run it with `--max-requests`. This makes paid model calls.
+
+## About the first results
+
+The results of 15 December 2026 came from two earlier runners. The current runner sends the same requests: all 1,659 were compared, with the saved answers played back and no paid calls. The files were then given the current names and columns, without changing any value.
+
+- "not recorded" means that the earlier runner did not save that value.
+- `baseline` was limited to 3 model calls per request. It never used more than 2, so the current limit would not have changed it.
+- In Langfuse, `bm25_search` has the tag `arm:ask-v1`, `stricter_rule` has `arm:rule-only-v1` and `short_list` has `arm:shortlist`. `same_item` was not traced. New runs are tagged with the experiment's name.
