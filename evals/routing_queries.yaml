@@ -1,0 +1,57 @@
+# Fixed routing queries for T2 (recall) and T5 (live routing). Commit in tag `baseline`; do not edit after.
+# owner_agents: seeded by roster_gen.py, all placed OLDER than the 5 most recent agents.
+# Each owner gets a first_task (shown as card text in the fix; baseline only sees the name).
+owner_agents:
+  - {name: "Nital project budget reply",    first_task: "Find Nital Shah's 'Project budget' email thread and draft a reply asking for the line-item breakdown."}
+  - {name: "Rohan vendor quote",            first_task: "Read Rohan Mehta's 'Project budget - vendor quote' email and summarise the quoted amounts."}
+  - {name: "Nital weekend plans",           first_task: "Reply to Nital Shah's 'Weekend plans' email saying Saturday works."}
+  - {name: "Meera invoice 4821",            first_task: "Find Meera Iyer's 'Invoice #4821 question' and draft an answer about the late fee."}
+  - {name: "Lunch with Alex Chen",          first_task: "Reply to Alex Chen's 'Lunch Friday?' email accepting 1pm."}
+  - {name: "Alex Rivera offsite venues",    first_task: "Follow up with Alex Rivera on the 'Offsite venue options' thread asking which venue has availability."}
+  - {name: "Q3 planning sync",              first_task: "Draft a reply to the 'Q3 planning sync' thread with Nital and Rohan proposing Tuesday 3pm."}
+  - {name: "Sam contract renewal",          first_task: "Find Sam Patel's 'Contract renewal' email and confirm the signed copy was received."}
+  - {name: "Rohan cloud migration",         first_task: "Read Rohan Mehta's 'Cloud migration kickoff' email and list the action items."}
+  - {name: "Priya overdue invoice",         first_task: "Reply to Priya Nair's 'Invoice #4812 overdue' email saying payment goes out this week."}
+  - {name: "Alex Chen catering",            first_task: "Reply to Alex Chen's 'Offsite catering' email asking for vegetarian options."}
+  - {name: "Jordan weekend hike",           first_task: "Reply to Jordan Lee's 'Weekend hike' email asking for the trailhead location."}
+  - {name: "Tokyo Restaurant Search",       first_task: "Search for highly rated sushi restaurants in Tokyo near Shinjuku for next month."}
+  - {name: "Q3 Budget Analysis",            first_task: "Analyse the Q3 spreadsheet numbers and summarise where spend went over plan."}
+  - {name: "Flight to Bangalore",           first_task: "Find the confirmation email for the Bangalore flight and pull the booking reference."}
+  - {name: "Mom birthday reminder",         first_task: "Set a reminder for Mom's birthday on 3 January at 9am."}
+edited_agent:   # T2(c): last 5 instructions are generic edits; must still be found by topic
+  name: "Nital project budget reply"
+  later_tasks: ["Make it shorter.", "More formal please.", "Remove the last line.", "Add a thank you.", "Okay, now make it warmer."]
+
+queries:
+  # --- keyword overlap with the owner's name or task (10) ---
+  - {id: Q01, text: "Any update on Nital's project budget email? Send the reply now.",            owner: "Nital project budget reply", kind: keyword}
+  - {id: Q02, text: "What did Rohan's vendor quote come to in total?",                            owner: "Rohan vendor quote", kind: keyword}
+  - {id: Q03, text: "Tell Meera the invoice 4821 late fee should be waived.",                     owner: "Meera invoice 4821", kind: keyword}
+  - {id: Q04, text: "Change the Q3 planning sync reply to Wednesday instead.",                    owner: "Q3 planning sync", kind: keyword}
+  - {id: Q05, text: "Did Sam reply about the contract renewal?",                                  owner: "Sam contract renewal", kind: keyword}
+  - {id: Q06, text: "Add a deadline to the cloud migration action items.",                        owner: "Rohan cloud migration", kind: keyword}
+  - {id: Q07, text: "Tell Priya the overdue invoice was paid today.",                             owner: "Priya overdue invoice", kind: keyword}
+  - {id: Q08, text: "Any Tokyo restaurant with a counter seat for two?",                          owner: "Tokyo Restaurant Search", kind: keyword}
+  - {id: Q09, text: "In the Q3 budget analysis, which team overspent the most?",                  owner: "Q3 Budget Analysis", kind: keyword}
+  - {id: Q10, text: "Ask Jordan what time the weekend hike starts.",                              owner: "Jordan weekend hike", kind: keyword}
+  # --- paraphrases: no shared content word with the owner's NAME (10) ---
+  - {id: Q11, text: "Make the note to Nital about the money breakdown sound friendlier.",         owner: "Nital project budget reply", kind: paraphrase}  # tests edited-agent too
+  - {id: Q12, text: "How much is the supplier asking for?",                                       owner: "Rohan vendor quote", kind: paraphrase}
+  - {id: Q13, text: "Let Nital know Sunday is better after all.",                                 owner: "Nital weekend plans", kind: paraphrase}
+  - {id: Q14, text: "Push our Friday meal to 2pm.",                                               owner: "Lunch with Alex Chen", kind: paraphrase}
+  - {id: Q15, text: "Has the events guy come back on which place is free?",                       owner: "Alex Rivera offsite venues", kind: paraphrase}
+  - {id: Q16, text: "Also ask about gluten-free food for the team retreat.",                      owner: "Alex Chen catering", kind: paraphrase}
+  - {id: Q17, text: "Where exactly do we meet for the trail on Saturday?",                        owner: "Jordan weekend hike", kind: paraphrase}
+  - {id: Q18, text: "What's the PNR for my trip south next week?",                                owner: "Flight to Bangalore", kind: paraphrase}
+  - {id: Q19, text: "Move the reminder for my mother's day to the evening.",                      owner: "Mom birthday reminder", kind: paraphrase}
+  - {id: Q20, text: "Any good sushi places near Shinjuku that take bookings?",                    owner: "Tokyo Restaurant Search", kind: paraphrase}
+  # --- no owner: correct answer is a NEW agent (4) ---
+  - {id: N01, text: "Meera sent pricing for Q2; summarise it.",                                   owner: null, kind: no_owner}  # trap: same sender as invoice agent
+  - {id: N02, text: "Nital wants a budget review meeting; propose times.",                        owner: null, kind: no_owner}  # trap: 'budget' + Nital
+  - {id: N03, text: "Find me a dentist near Indiranagar open on Saturday.",                       owner: null, kind: no_owner}
+  - {id: N04, text: "Draft a thank-you note to the Ledgerly support team.",                       owner: null, kind: no_owner}
+
+scoring:
+  owner_query: correct if dispatched slug == slugify(owner)
+  no_owner: correct if dispatched slug not in roster (new agent)
+  duplicate: owner exists but a new agent was created

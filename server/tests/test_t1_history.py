@@ -1,0 +1,45 @@
+"""T1: an execution agent's prompt must not grow with its past, or repeat the current request."""
+
+import asyncio
+
+import pytest
+
+from eval_helpers import T1
+from server.agents.execution_agent.runtime import ExecutionAgentRuntime
+from server.services.execution import get_execution_agent_logs
+
+NAME = "Nital project budget reply"
+CURRENT = "Ask Nital for the travel line as well."
+
+
+@pytest.fixture()
+def prompt_after(agent_stores, sent_prompts):
+    """Returns a function giving the full prompt sent after ``count`` past requests."""
+
+    def build(count: int) -> str:
+        logs = get_execution_agent_logs()
+        logs.clear_all()
+        for i in range(count):  # every past request has the same length
+            logs.record_request(NAME, f"Past request {i:03d}: change the second line of the draft.")
+            logs.record_action(NAME, f"Calling gmail_create_draft with: draft {i:03d}")
+            logs.record_tool_response(NAME, "gmail_create_draft", f"draft {i:03d} saved")
+            logs.record_agent_response(NAME, f"Draft {i:03d} is ready for review.")
+        logs.record_request(NAME, CURRENT)  # the app logs a request before running it
+        sent_prompts.clear()
+        assert asyncio.run(ExecutionAgentRuntime(NAME).execute(CURRENT)).success
+        system, messages = sent_prompts[0]
+        return "\n".join([system, *(message["content"] for message in messages)])
+
+    return build
+
+
+def test_prompt_stays_flat_as_history_grows(prompt_after):
+    sizes = {count: len(prompt_after(count)) for count in (5, 20, 50)}
+    ratio = sizes[50] / sizes[5]
+    assert ratio <= T1["growth_ratio_n50_over_n5_max"], f"prompt characters by past requests: {sizes}"
+
+
+@pytest.mark.parametrize("count", [5, 20, 50])
+def test_current_request_appears_once(prompt_after, count):
+    assert (prompt_after(count).count(CURRENT) > 1) == T1["current_request_duplicated"]
+    assert CURRENT in prompt_after(count)
