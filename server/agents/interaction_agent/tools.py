@@ -122,14 +122,17 @@ def send_message_to_agent(
     roster = get_agent_roster()
     roster.load()
     existing_agents = roster.get_agents()
-    is_new = agent_name not in existing_agents
+    requested_name = agent_name
+    stored_name = roster.find_agent(requested_name)
+    is_new = stored_name is None
+    agent_name = requested_name if is_new else stored_name  # everything below uses the stored spelling
 
     logs = get_execution_agent_logs()
     similar_name = find_similar_name(agent_name, existing_agents) if is_new else None
     trace_info: Dict[str, Any] = {
         "tool_call_id": tool_call_id,
-        "requested_name": agent_name,
-        "resolved_agent": agent_name,  # the app uses the requested name as is
+        "requested_name": requested_name,
+        "resolved_agent": agent_name,
         "decision": "create" if is_new else "reuse",
         "roster_size": len(existing_agents),
         # 1-based place in the list the model was shown; None for a new agent.

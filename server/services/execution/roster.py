@@ -10,6 +10,7 @@ from typing import Iterable, Optional
 
 from ...config import DATA_DIR
 from ...logging_config import logger
+from .log_store import agent_slug
 
 
 SIMILAR_NAME_THRESHOLD = 0.8
@@ -96,6 +97,14 @@ class AgentRoster:
         if agent_name not in self._agents:
             self._agents.append(agent_name)
             self.save()
+
+    def find_agent(self, name: str) -> Optional[str]:
+        """Return the stored name of the agent ``name`` refers to, however it is spelled."""
+        # Older rosters can hold several spellings of one name, so an exact match goes first.
+        if name in self._agents:
+            return name
+        slug = agent_slug(name)
+        return next((stored for stored in self._agents if agent_slug(stored) == slug), None)
 
     def get_agents(self) -> list[str]:
         """Get list of all agent names."""

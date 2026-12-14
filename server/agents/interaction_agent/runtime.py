@@ -292,13 +292,11 @@ class InteractionAgentRuntime:
             for tool_call in parsed_tool_calls:
                 summary.tool_names.append(tool_call.name)
 
-                if tool_call.name == "send_message_to_agent":
-                    agent_name = tool_call.arguments.get("agent_name")
-                    if isinstance(agent_name, str) and agent_name:
-                        summary.execution_agents.add(agent_name)
-
                 result = self._execute_tool(tool_call, summary)
 
+                if tool_call.name == "send_message_to_agent" and result.success:
+                    # The stored name, so two spellings count as one agent.
+                    summary.execution_agents.add(result.payload["agent_name"])
                 if result.user_message:
                     summary.user_messages.append(result.user_message)
                 if result.draft_shown:

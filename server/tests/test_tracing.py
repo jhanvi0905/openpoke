@@ -143,7 +143,7 @@ def test_full_turn_records_promised_attributes(exporter, monkeypatch):
         "get_tool_registry",
         lambda agent_name: {"gmail_reply_to_thread": lambda **kw: {"thread_id": kw["thread_id"], "sent": True}},
     )
-    get_agent_roster().add_agent("invoice email!")  # near-duplicate of the chosen name
+    get_agent_roster().add_agent("invoice emails!")  # near-duplicate of the chosen name
 
     async def scenario():
         result = await InteractionAgentRuntime().execute("reply to the invoice")
@@ -157,7 +157,7 @@ def test_full_turn_records_promised_attributes(exporter, monkeypatch):
     # Interaction span (user turn)
     user_turn = next(s for s in spans["interaction.turn"] if _meta(s, "trigger") == "user")
     assert _meta(user_turn, "roster_size") == 1
-    assert _meta(user_turn, "roster_names_shown") == ["invoice email!"]
+    assert _meta(user_turn, "roster_names_shown") == ["invoice emails!"]
     assert _meta(user_turn, "roster_tokens_est") > 0
     assert _meta(user_turn, "prompt_tokens_est") > 0
     assert len(_meta(user_turn, "prompt_version")) == 8
@@ -165,7 +165,7 @@ def test_full_turn_records_promised_attributes(exporter, monkeypatch):
     assert _meta(user_turn, "flag_possible_duplicate") is True
     dispatch = _meta(user_turn, "dispatches")[0]
     assert dispatch["requested_name"] == "Invoice Email"
-    assert dispatch["similar_existing_name"] == "invoice email!"
+    assert dispatch["similar_existing_name"] == "invoice emails!"
     thread_hash = trace_ids.hash_thread_id(THREAD_ID)
     assert dispatch["ids_passed"] == {
         "thread_ids": [thread_hash], "trigger_ids": ["7"], "draft_ids": [], "participants": [],
@@ -194,10 +194,10 @@ def test_full_turn_records_promised_attributes(exporter, monkeypatch):
     assert _meta(route, "requested_name") == _meta(route, "resolved_agent") == "Invoice Email"
     assert _meta(route, "decision") == "create"
     assert _meta(route, "roster_size") == _meta(route, "roster_rendered") == 1
-    assert _meta(route, "roster_chars") == len('<agent name="invoice email!" />')
+    assert _meta(route, "roster_chars") == len('<agent name="invoice emails!" />')
     assert _meta(route, "dispatch_index_in_turn") == 1
     assert _meta(route, "rejected_by_cap") is False
-    assert _meta(route, "similar_existing_name") == "invoice email!"
+    assert _meta(route, "similar_existing_name") == "invoice emails!"
 
     # Execution span
     execution = spans["execution.run"][0]
@@ -837,16 +837,19 @@ def test_several_dispatches_in_one_turn(exporter, monkeypatch):
     routes = spans["route.send_message_to_agent"]
     assert [_meta(r, "dispatch_index_in_turn") for r in routes] == [1, 2, 3, 4]
     routes = routes[1:]
-    assert [_meta(r, "decision") for r in routes] == ["create", "create", "reuse"]
-    assert [_meta(r, "roster_size") for r in routes] == [0, 1, 2]
+    assert [_meta(r, "decision") for r in routes] == ["create", "reuse", "reuse"]
+    assert [_meta(r, "roster_size") for r in routes] == [0, 1, 1]
+    assert [_meta(r, "requested_name") for r in routes] == ["Email: Sam", "email sam", "Email: Sam"]
+    assert {_meta(r, "resolved_agent") for r in routes} == {"Email: Sam"}
+    assert [_meta(r, "roster_position") for r in routes] == [None, 1, 1]
     assert {_meta(r, "roster_rendered") for r in routes} == {0}
-    # Two agents by name, one shared history file: the slug and request count show it.
+    # Two spellings, one agent: every run carries the stored name and adds to one history.
     runs = {s.parent.span_id: s for s in spans["execution.run"]}
     runs = [runs[r.context.span_id] for r in routes]
-    assert [_meta(r, "agent_name") for r in runs] == ["Email: Sam", "email sam", "Email: Sam"]
+    assert [_meta(r, "agent_name") for r in runs] == ["Email: Sam"] * 3
     assert {_meta(r, "agent_slug") for r in runs} == {"email-sam"}
     assert [_meta(r, "prior_requests") for r in runs] == [0, 1, 2]
-    assert [_meta(r, "is_new_agent") for r in runs] == [True, True, False]
+    assert [_meta(r, "is_new_agent") for r in runs] == [True, False, False]
 
 
 def test_turn_output_is_everything_the_user_was_told(exporter, monkeypatch):
