@@ -1,4 +1,4 @@
-"""The 5 newest agents, a BM25 search tool for the rest, and the stricter rule. Rejected: see ADR 1."""
+"""The 5 agents used last, a BM25 search tool for the rest, and the stricter rule. Rejected: see ADR 1."""
 
 from html import escape
 
@@ -31,7 +31,7 @@ def render(card: AgentCard) -> str:
 
 
 def newest_agents() -> str:
-    newest_first, hidden, _ = shortlist_agents("")  # an empty message matches nothing, which leaves the newest
+    newest_first, hidden, _ = shortlist_agents("")  # an empty message matches nothing, which leaves the agents used last
     shown = [render(card) for card in reversed(newest_first)]
     return "\n".join([*shown, f"{hidden} older agents are not shown. Use search_agents to find them."])
 

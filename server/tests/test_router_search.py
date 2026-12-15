@@ -303,3 +303,14 @@ def test_a_model_that_could_not_load_is_tried_again_after_a_while(agents, search
 
     assert methods == ["bm25", "bm25", "embedding", "embedding"]
     assert tries == [1000.0, 1000.0 + agent_search.RETRY_AFTER]
+
+
+def test_a_caller_can_ask_whether_the_model_loads(fake_model, monkeypatch):
+    assert agent_search.embedding_unavailable() is None
+
+    def cannot_load(self, name):
+        raise OSError("no network to download the model")
+
+    monkeypatch.setattr(agent_search, "_model", None)
+    monkeypatch.setattr(FakeModel, "__init__", cannot_load)
+    assert "no network to download the model" in agent_search.embedding_unavailable()

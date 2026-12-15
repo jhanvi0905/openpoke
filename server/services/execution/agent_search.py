@@ -276,6 +276,15 @@ _clock = time.monotonic  # tests put their own clock here
 _model_lock = threading.Lock()  # so turns at the same time load the model once
 
 
+def embedding_unavailable() -> str | None:
+    """Why the embedding model cannot be used, or None when it loads. Loads it, if it has not loaded yet."""
+    try:
+        _model_embedder()
+    except MODEL_ERRORS as exc:
+        return str(exc)
+    return None
+
+
 def _model_embedder() -> Embedder:
     """The local embedding model, loaded on first use. fastembed is in requirements-search.txt, not the default install.
 

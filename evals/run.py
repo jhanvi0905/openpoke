@@ -281,10 +281,9 @@ def check_model(experiment: experiments.Experiment) -> None:
     method = experiment.settings.get("router_search", APP_DEFAULTS["router_search"])
     if method == "bm25":
         return
-    try:
-        agent_search._model_embedder()
-    except Exception as exc:
-        raise SystemExit(f"router_search={method} needs the embedding model, which could not load ({exc!r}). "
+    reason = agent_search.embedding_unavailable()
+    if reason is not None:
+        raise SystemExit(f"router_search={method} needs the embedding model, which could not load ({reason}). "
                          "Install it with pip install -r server/requirements-search.txt, or use --practice.")
 
 
