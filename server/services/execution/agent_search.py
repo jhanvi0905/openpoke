@@ -3,13 +3,20 @@
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from .log_store import agent_slug, get_execution_agent_logs
 from .roster import get_agent_roster
 
 RELEVANT = 5  # best matches for the current message, and the size of a search result
 RECENT = 5
+RRF_K = 60  # reciprocal rank fusion: the usual constant, so one list's top places cannot outvote the other
+EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
+
+Method = Literal["bm25", "embedding", "hybrid"]
+Embedder = Callable[[list[str]], Sequence[Sequence[float]]]
 
 
 @dataclass(frozen=True)
@@ -84,10 +91,37 @@ def _words(text: str) -> list[str]:
 
 
 def _best_matches(query: str, cards: list[AgentCard]) -> list[AgentCard]:
+    return rank_cards(query, cards, "bm25")[:RELEVANT]
+
+
+def rank_cards(query: str, cards: list[AgentCard], method: Method, embed: Embedder | None = None) -> list[AgentCard]:
+    """Every card ``method`` ranks for ``query``, best first. Equal scores keep roster order.
+
+    BM25 leaves out cards that share no word with the query; embeddings and hybrid rank them all.
+    ``embed`` turns texts into vectors; by default the local model, loaded on first use.
+    Nothing in the app calls this with anything but BM25 yet.
+    """
+    if method == "bm25":
+        order = _bm25_order(query, cards)
+    elif method == "embedding":
+        order = _embedding_order(query, cards, embed or _model_embedder())
+    elif method == "hybrid":
+        order = _fused([_bm25_order(query, cards), _embedding_order(query, cards, embed or _model_embedder())])
+    else:
+        raise ValueError(f"unknown search method {method!r}")
+    return [cards[i] for i in order]
+
+
+def _card_text(card: AgentCard) -> str:
+    """What every method reads of a card: its purpose, status and name."""
+    return f"{card.purpose} {card.status} {card.name}"
+
+
+def _bm25_order(query: str, cards: list[AgentCard]) -> list[int]:
     """Rank by BM25 over name, purpose and status (BM25Okapi: k1 1.5, b 0.75, epsilon 0.25)."""
     if not cards:
         return []
-    documents = [Counter(_words(f"{card.purpose} {card.status} {card.name}")) for card in cards]
+    documents = [Counter(_words(_card_text(card))) for card in cards]
     lengths = [sum(document.values()) for document in documents]
     average = sum(lengths) / len(lengths)
     containing: dict[str, list[int]] = defaultdict(list)
@@ -109,5 +143,49 @@ def _best_matches(query: str, cards: list[AgentCard]) -> list[AgentCard]:
             count = documents[i][word]
             scores[i] += weight * count * 2.5 / (count + 1.5 * (0.25 + 0.75 * lengths[i] / average))
     # Sorting by place first means that equal scores keep roster order.
-    best = sorted(sorted(scores), key=lambda i: -scores[i])[:RELEVANT]
-    return [cards[i] for i in best]
+    return sorted(sorted(scores), key=lambda i: -scores[i])
+
+
+def _embedding_order(query: str, cards: list[AgentCard], embed: Embedder) -> list[int]:
+    """Rank every card by the cosine similarity of its text to the query."""
+    if not cards:
+        return []
+    query_vector, *card_vectors = embed([query] + [_card_text(card) for card in cards])
+    similarity = [_cosine(query_vector, vector) for vector in card_vectors]
+    return sorted(range(len(cards)), key=lambda i: -similarity[i])
+
+
+def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    return sum(x * y for x, y in zip(a, b)) / norm if norm else 0.0
+
+
+def _fused(orders: list[list[int]]) -> list[int]:
+    """Reciprocal rank fusion: each list gives a card 1 / (RRF_K + its place), counted from 1."""
+    scores: dict[int, float] = defaultdict(float)
+    for order in orders:
+        for place, i in enumerate(order, start=1):
+            scores[i] += 1 / (RRF_K + place)
+    return sorted(sorted(scores), key=lambda i: -scores[i])
+
+
+_model: Embedder | None = None
+
+
+def _model_embedder() -> Embedder:
+    """The local embedding model, loaded on first use. fastembed is in requirements-search.txt, not the default install."""
+    global _model
+    if _model is None:
+        from fastembed import TextEmbedding
+
+        model = TextEmbedding(EMBEDDING_MODEL)
+        vectors: dict[str, list[float]] = {}  # a text always gets the same vector, so each is embedded once
+
+        def embed(texts: list[str]) -> list[list[float]]:
+            missing = list(dict.fromkeys(text for text in texts if text not in vectors))
+            for text, vector in zip(missing, model.embed(missing)):
+                vectors[text] = vector.tolist()
+            return [vectors[text] for text in texts]
+
+        _model = embed
+    return _model
