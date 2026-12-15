@@ -5,7 +5,7 @@
     python -m evals.compare_search --queries <file.yaml>   # any queries file in the same format
 
 For each method, world size and seed this reports whether the owner is among the 10 agents the
-short list shows (the 5 best matches for the request, then the 5 newest), the owner's rank for every
+short list shows (the 5 best matches for the request, then the 5 used last), the owner's rank for every
 search the router wrote in a live run, and where the trap agents of look-alike requests rank.
 A queries file without ``owner_agents`` is run in the worlds of routing_queries.yaml.
 
@@ -27,7 +27,7 @@ if "server" not in sys.modules:  # the app opens its stores on import, so keep t
 
 import yaml  # noqa: E402
 
-from evals.roster_gen import EVALS_DIR, GATES, QUERIES, QUERIES_PATH, RECENT, make_world  # noqa: E402
+from evals.roster_gen import EVALS_DIR, GATES, QUERIES, QUERIES_PATH, make_world  # noqa: E402
 from server.services.execution import agent_search, log_store, roster  # noqa: E402
 from server.services.execution.log_store import agent_slug  # noqa: E402
 
@@ -56,7 +56,7 @@ def compare(queries: dict, sizes=SIZES, seeds=SEEDS, methods=METHODS, embed=None
             log_store._execution_agent_logs = log_store.ExecutionAgentLogStore(directory / "execution_agents")
             cards = agent_search._load_cards()
             in_world = {agent_slug(card.name) for card in cards}
-            newest = [agent_slug(card.name) for card in cards[: -RECENT - 1 : -1]]
+            newest = [agent_slug(card.name) for card in agent_search._used_last(cards)]  # as the short list does
             world = {"agents": n, "seed": seed}
             for method in methods:
                 rank = _ranker(cards, method, embed)
@@ -110,7 +110,7 @@ def summary(requests: list[dict], searches: list[dict]) -> str:
     seeds = sorted({row["seed"] for row in requests})
     owned = [row for row in requests if row["owner"]]
     lines = [
-        f"Owner listed among the 10 shown (5 best matches, then the 5 newest). Pass mark: {PASS_MARK:.0%} "
+        f"Owner listed among the 10 shown (5 best matches, then the 5 used last). Pass mark: {PASS_MARK:.0%} "
         f"at {PASS_SIZE:,} agents, in every seed.", "",
         "| Method | Agents | " + " | ".join(f"Seed {seed}" for seed in seeds) + " | All seeds | Missed | Passes |",
         "|---" * (len(seeds) + 5) + "|",

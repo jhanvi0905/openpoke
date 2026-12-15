@@ -2,7 +2,7 @@
 
 Made by `python -m evals.compare_search`. Model for embeddings: BAAI/bge-small-en-v1.5. Hybrid: reciprocal rank fusion, k = 60.
 
-Owner listed among the 10 shown (5 best matches, then the 5 newest). Pass mark: 90% at 1,000 agents, in every seed.
+Owner listed among the 10 shown (5 best matches, then the 5 used last). Pass mark: 90% at 1,000 agents, in every seed.
 
 | Method | Agents | Seed 1 | Seed 2 | Seed 3 | All seeds | Missed | Passes |
 |---|---|---|---|---|---|---|---|

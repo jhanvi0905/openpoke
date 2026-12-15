@@ -16,7 +16,7 @@ Three ways to rank agents for a message, all reading the same card text: name, p
 - **(b) Embeddings:** bge-small-en-v1.5 through fastembed, on the CPU, ranked by cosine similarity.
 - **(c) Hybrid:** BM25 and embeddings merged with reciprocal rank fusion, k = 60.
 
-Each was run on the 24 requests, in the same synthetic worlds as the live runs: 100 and 1,000 agents, seeds 1 to 3. The pass mark is T2's, set before: the owner is among the 10 listed (the 5 best matches, then the 5 newest) for at least 90% of the 20 owner requests at 1,000 agents. I required it in every seed. No model was called, and nothing was tuned after the run.
+Each was run on the 24 requests, in the same synthetic worlds as the live runs: 100 and 1,000 agents, seeds 1 to 3. The pass mark is T2's, set before: the owner is among the 10 listed (the 5 best matches, then the 5 used last; in these worlds the newest) for at least 90% of the 20 owner requests at 1,000 agents. I required it in every seed. No model was called, and nothing was tuned after the run.
 
 ## Result
 
