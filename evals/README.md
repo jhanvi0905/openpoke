@@ -19,7 +19,7 @@ These test which agent the router picks for a request (the live routing test, T5
 
 ## About the first results
 
-The results of 15 December 2026 came from two earlier runners. The current runner sends the same requests: all 1,659 were compared, with the saved answers played back and no paid calls. The files were then given the current names and columns, without changing any value.
+The results of 15 December 2026 came from two earlier runners. The current runner sends the same requests: all 1,659 were compared, with the saved answers played back and no paid calls. Only the cache key differs: it names the run, and the model never sees it. One thing now works as in the app: an experiment that offers no search tool answers a search with "delivered". The earlier runner of `stricter_rule` and `same_item` searched anyway, but the router never asked it to. `server/tests/test_eval_run.py` keeps a fingerprint of every request in a shorter run of each experiment, so a change to the runner can be checked the same way. The files were then given the current names and columns, without changing any value.
 
 - "not recorded" means that the earlier runner did not save that value.
 - `baseline` was limited to 3 model calls per request. It never used more than 2, so the current limit would not have changed it.

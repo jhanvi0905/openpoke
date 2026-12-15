@@ -13,20 +13,22 @@ import yaml
 
 from evals.results_file import NOT_RECORDED, RESULTS_DIR, final, load
 
+# Read here, not through roster_gen, which opens the app's data folders.
 EVALS_DIR = Path(__file__).resolve().parent
-LIVE = yaml.safe_load((EVALS_DIR / "gates.yaml").read_text(encoding="utf-8"))["live"]
+GATES = yaml.safe_load((EVALS_DIR / "gates.yaml").read_text(encoding="utf-8"))
+LIVE = GATES["live"]
+MAIN_QUERIES = Path(GATES["queries"]).stem
 LOOK_ALIKES = "/".join(LIVE["look_alikes"])
-ORDER = ["baseline", "stricter_rule", "bm25_search", "same_item", "short_list"]  # as tested; new ones follow
 
 
 def main(path: Path = RESULTS_DIR) -> None:
     """``path`` is one results file or a folder of them."""
     files = sorted(path.glob("*.csv")) if path.is_dir() else [path]
     rows = final([row for file in files for row in load(file)])
-    names = sorted({row["experiment"] for row in rows}, key=lambda name: (name not in ORDER, ORDER.index(name) if name in ORDER else 0, name))
+    names = sorted({row["experiment"] for row in rows})
     for name in names:
         ours = [row for row in rows if row["experiment"] == name]
-        for queries in sorted({row["queries"] for row in ours}, key=lambda queries: queries != "routing_queries"):
+        for queries in sorted({row["queries"] for row in ours}, key=lambda queries: queries != MAIN_QUERIES):
             print_queries(name, queries, [row for row in ours if row["queries"] == queries])
     print_versions(names, rows)
 
@@ -52,9 +54,13 @@ def print_queries(name: str, queries: str, rows: list[dict]) -> None:
               f"  median first prompt {c['first_prompt_tokens']}, all prompts {c['input_tokens']}")
     print(f"{name} targets: {judge(counts, *expected)}")
     why = Counter(filter(None, map(why_duplicated, rows)))
-    if why and any(row["searches"] for row in rows):  # without a search tool there is only one reason
+    if why and any(map(searched, rows)):  # without a search tool there is only one reason
         print(f"{name} duplicates: " + ", ".join(f"{number} {reason}" for reason, number in sorted(
             why.items(), key=lambda item: REASONS.index(item[0]))))
+    looked = [row for row in rows if row["owner"] and searched(row) and row["outcome"] != "error"]
+    if looked:
+        found = sum(row["owner_found"] == "True" for row in looked)
+        print(f"{name} search: found the right agent in {found} of {len(looked)} existing-task runs that searched")
     print()
 
 
@@ -80,12 +86,12 @@ def count(rows: list[dict]) -> dict:
         "duplicates": sum(row["outcome"] == "duplicate" for row in existing),
         "wrong": sum(row["outcome"] != "correct" for row in look_alikes), "look_alikes": len(look_alikes),
         "calls": f"{mean(int(row['calls']) for row in answered):.1f}" if answered else "n/a",
-        "first_prompt_tokens": middle(answered, "first_prompt_tokens"),
-        "input_tokens": middle(answered, "input_tokens"),
+        "first_prompt_tokens": median_tokens(answered, "first_prompt_tokens"),
+        "input_tokens": median_tokens(answered, "input_tokens"),
     }
 
 
-def middle(rows: list[dict], column: str) -> str:
+def median_tokens(rows: list[dict], column: str) -> str:
     values = [row[column] for row in rows]
     if NOT_RECORDED in values:
         return NOT_RECORDED
@@ -116,13 +122,17 @@ def judge(counts: dict[int, dict], existing: int, look_alikes: int) -> str:
 REASONS = ["right agent in the list", "right agent found by search", "right agent not found by search", "never searched"]
 
 
+def searched(row: dict) -> bool:
+    return row["searches"] not in ("", NOT_RECORDED)
+
+
 def why_duplicated(row: dict) -> str | None:
     """How the router could have seen the right agent before it made a new one."""
     if row["outcome"] != "duplicate":
         return None
     if row["owner_listed"] == "True":
         return REASONS[0]
-    if not row["searches"]:
+    if not searched(row):
         return REASONS[3]
     return REASONS[1] if row["owner_found"] == "True" else REASONS[2]
 
@@ -132,7 +142,7 @@ def print_versions(names: list[str], rows: list[dict]) -> None:
     versions = {name: sorted({(row["app_commit"], row["app_prompt"]) for row in rows if row["experiment"] == name})
                 for name in names}
     every = {version for found in versions.values() for version in found}
-    if len(every) < 2 and (NOT_RECORDED, NOT_RECORDED) not in every:
+    if len(every) < 2 or every == {(NOT_RECORDED, NOT_RECORDED)}:  # results before this runner recorded no version
         return
     prompts = {prompt for _, prompt in every}
     meaning = ("so their app versions cannot be compared" if NOT_RECORDED in prompts else

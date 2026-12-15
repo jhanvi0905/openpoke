@@ -15,8 +15,9 @@ import yaml
 from server.services.execution.log_store import _encode_payload, agent_slug
 
 EVALS_DIR = Path(__file__).resolve().parent
-QUERIES = yaml.safe_load((EVALS_DIR / "routing_queries.yaml").read_text(encoding="utf-8"))
 GATES = yaml.safe_load((EVALS_DIR / "gates.yaml").read_text(encoding="utf-8"))
+QUERIES_PATH = EVALS_DIR.parent / GATES["queries"]
+QUERIES = yaml.safe_load(QUERIES_PATH.read_text(encoding="utf-8"))
 RECENT = GATES["K"]["recent"]  # the newest agents, which never own a query
 START = datetime(2026, 11, 1, 9, 0)  # fixed, so a world never depends on today's date
 

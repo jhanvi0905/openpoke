@@ -33,7 +33,7 @@ WORK_DIR = tempfile.mkdtemp(prefix="openpoke-evals-")
 os.environ.update(OPENPOKE_DATA_DIR=WORK_DIR, OPENROUTER_BASE_URL="https://api.meta.ai/v1")  # before server loads
 
 from evals import experiments, report, results_file  # noqa: E402
-from evals.roster_gen import EVALS_DIR, GATES, QUERIES, make_world  # noqa: E402
+from evals.roster_gen import GATES, QUERIES, QUERIES_PATH, make_world  # noqa: E402
 from server import observability  # noqa: E402
 from server.agents.interaction_agent.agent import build_system_prompt, prepare_message_with_history  # noqa: E402
 from server.agents.interaction_agent.runtime import InteractionAgentRuntime  # noqa: E402
@@ -171,7 +171,7 @@ def send_scores(routing, row: dict) -> None:
 
 
 async def route(query: dict, messages: list, experiment: experiments.Experiment, n: int, known: set[str],
-                cache_key: str, practice: bool, gate: asyncio.Semaphore) -> dict:
+                cache_key: str, practice: bool, slots: asyncio.Semaphore) -> dict:
     """Run one request, as one trace, until the router's first dispatch."""
     listed = re.search(r"<active_agents>\n(.*?)\n</active_agents>", messages[0]["content"], re.S).group(1)
     listed_names = [unescape(name) for name in re.findall(r'<agent name="([^"]*)"', listed)]
@@ -184,7 +184,7 @@ async def route(query: dict, messages: list, experiment: experiments.Experiment,
     system, tools = system_prompt(experiment), [*get_tool_schemas(), *(tool.schema for tool in experiment.tools)]
     searchable = {*own_tools, *(["search_agents"] if search_is_offered() else [])}
     messages, names, searches, found, dispatches = list(messages), [], [], [], []
-    async with gate:
+    async with slots:
         started = time.time()
         try:
             mode = get_settings().router_roster
@@ -274,6 +274,11 @@ def app_version() -> dict:
 async def main(args: argparse.Namespace) -> None:
     settings = get_settings()
     queries = load_queries(args.queries, args.ids)
+    if args.practice and args.out:
+        raise SystemExit("A practice run saves nothing, so it takes no --out.")
+    if not args.practice and not observability._keys_configured():
+        raise SystemExit("Langfuse is not set up, and every paid run is traced. Set its keys in .env, or use --practice.")
+    args.out = args.out or results_file.RESULTS_DIR / f"{args.experiment}.csv"
     if args.practice:
         args.out = Path(tempfile.mkdtemp(dir=WORK_DIR)) / "practice.csv"
         observability.set_langfuse_client(observability._NoopLangfuse())
@@ -287,11 +292,11 @@ async def main(args: argparse.Namespace) -> None:
     for name, value in experiment.settings.items():
         setattr(settings, name, value)
     settings.variant = args.experiment
-    gate = asyncio.Semaphore(PARALLEL)
+    slots = asyncio.Semaphore(PARALLEL)
 
     async def route_and_save(query: dict, prompt: list, n: int, repeat: int, known: set[str]) -> None:
         cache_key = f"{args.experiment}-{n}-{repeat}"
-        row = await route(query, prompt, experiment, n, known, cache_key, args.practice, gate)
+        row = await route(query, prompt, experiment, n, known, cache_key, args.practice, slots)
         results_file.append({**row, **run, "agents": n, "repeat": repeat}, args.out)  # at once, so a stopped run keeps it
 
     for n in args.sizes:
@@ -324,12 +329,10 @@ def cli(argv: list[str]) -> None:
     parser.add_argument("--repeats", type=int, nargs="+", default=list(range(1, LIVE["repeats"] + 1)),
                         help="which repeats, e.g. 2")
     parser.add_argument("--ids", nargs="+", help="only these requests")
-    parser.add_argument("--queries", type=Path, default=EVALS_DIR / "routing_queries.yaml",
-                        help="YAML file to take `queries:` from; the worlds stay the same")
+    parser.add_argument("--queries", type=Path, default=QUERIES_PATH,
+                        help="YAML file to take `queries:` from; the worlds stay the same. Default: as in gates.yaml")
     parser.add_argument("--out", type=Path, help="default: evals/results/<experiment>.csv")
-    args = parser.parse_args(argv)
-    args.out = args.out or results_file.RESULTS_DIR / f"{args.experiment}.csv"
-    asyncio.run(main(args))
+    asyncio.run(main(parser.parse_args(argv)))
 
 
 if __name__ == "__main__":

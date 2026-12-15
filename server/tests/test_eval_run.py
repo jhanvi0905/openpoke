@@ -80,7 +80,11 @@ def router(monkeypatch):
         monkeypatch.setattr(settings, name, getattr(settings, name))
     monkeypatch.setattr(roster, "_agent_roster", roster._agent_roster)
     monkeypatch.setattr(log_store, "_execution_agent_logs", log_store._execution_agent_logs)
-    monkeypatch.setattr(observability, "_client", observability._client)
+    # A paid run needs Langfuse keys. These are dummies, and the client sends nothing: an in-memory one, if a
+    # test set it up, or else one that does nothing.
+    monkeypatch.setattr(observability, "_client", observability._client or observability._NoopLangfuse())
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-dummy")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-dummy")
     yield state
     os.environ.clear()
     os.environ.update(environ)
@@ -123,6 +127,37 @@ def test_a_rule_experiment_changes_only_the_reuse_line(run, tmp_path, name, rule
                     if pair[0] != pair[1]]
     assert "always prefer to send messages to a relevant existing agent" in old
     assert rule in new
+
+
+@pytest.mark.parametrize("name, recorded", [
+    ("baseline", "4496e212a12feae9"),
+    ("short_list", "b3f8d71334ab16a6"),
+    ("bm25_search", "7b2312d361ac16b8"),
+    ("stricter_rule", "7fe458d4a6137d85"),
+    ("same_item", "8a1f8aece2b36ba6"),
+])
+def test_every_experiment_sends_exactly_what_the_runner_that_made_its_results_sent(run, router, tmp_path, name, recorded):
+    """Every request of a short scripted run, fingerprinted with the earlier runners (commit 5a7a270).
+
+    Change the runner for every experiment only if this still passes. Only what the model sees is
+    fingerprinted: not the cache key, which names the run, nor the address and key of the provider.
+    """
+    owners = {"Q16": "Alex Chen catering", "Q18": OWNER, "N01": "Meera Q2 pricing summary"}
+    searches = [search("catering flight meera")] if name in ("short_list", "bm25_search") else []
+
+    def reply(payload):
+        text = payload["messages"][0]["content"]
+        query = "Q16" if "gluten" in text else "Q18" if "PNR" in text else "N01"
+        return script(GREET, *searches, pick(owners[query]))(payload)
+
+    router.reply = reply
+    sent = run(name, "--repeats", 1, "--ids", *owners, "--max-requests", 6, "--out", tmp_path / "out.csv")
+
+    seen = ("model", "system", "messages", "tools", "temperature")
+    hashes = sorted(hashlib.sha256(json.dumps({key: request[key] for key in seen}, sort_keys=True).encode()).hexdigest()
+                    for request in sent)
+    assert len(hashes) == 6 * (2 + len(searches))  # 2 sizes and 3 requests, each greeting, searching and picking
+    assert hashlib.sha256("".join(hashes).encode()).hexdigest()[:16] == recorded
 
 
 @pytest.mark.parametrize("name, recorded", [
@@ -192,9 +227,11 @@ def test_a_search_without_a_query_is_not_the_same_as_never_searching(run, router
     assert (row["searches"], row["owner_found"], row["error"]) == ("(no query)", "False", "")
 
 
-def test_a_search_that_was_not_offered_finds_nothing(run, router, tmp_path):
+@pytest.mark.parametrize("name", ["baseline", "stricter_rule", "same_item"])
+def test_a_search_that_was_not_offered_finds_nothing(run, router, tmp_path, name):
+    """As in the app. The earlier experiment runner searched anyway, but no saved run asked it to."""
     router.reply = script(search("flight"), pick(OWNER))
-    sent = run("baseline", *ONE, "--out", tmp_path / "out.csv")
+    sent = run(name, *ONE, "--out", tmp_path / "out.csv")
     assert tool_results(sent[-1]) == ['{"status": "delivered"}']
     [row] = read(tmp_path / "out.csv")
     assert row["searches"] == ""
@@ -255,6 +292,28 @@ def test_a_practice_run_costs_nothing_and_saves_nothing(run, router, name, capsy
     assert run(name, "--practice") == []
     assert "existing tasks right 60/60" in " ".join(capsys.readouterr().out.split())
     assert sorted((path, path.read_bytes()) for path in (EVALS_DIR / "results").glob("*.csv")) == results
+
+
+def test_a_practice_run_refuses_a_results_file(run, router, tmp_path):
+    with pytest.raises(SystemExit, match="--out"):
+        run("baseline", "--practice", "--out", tmp_path / "out.csv")
+    assert not (tmp_path / "out.csv").exists()
+
+
+def test_a_paid_run_needs_langfuse_set_up(run, router, tmp_path, monkeypatch):
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "")
+    with pytest.raises(SystemExit, match="Langfuse"):
+        run("baseline", *ONE, "--out", tmp_path / "out.csv")
+    assert router.sent == []
+    assert run("baseline", "--practice") == []  # practice is never traced, so it needs no Langfuse
+
+
+def test_the_requests_come_from_gates_yaml(run, tmp_path):
+    from evals.roster_gen import GATES
+
+    run("baseline", *ONE, "--out", tmp_path / "out.csv")
+    [row] = read(tmp_path / "out.csv")
+    assert f"evals/{row['queries']}.yaml" == GATES["queries"]
 
 
 def test_other_queries_run_in_the_same_worlds(run, tmp_path):
