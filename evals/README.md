@@ -6,6 +6,7 @@ These test which agent the router picks for a request (the live routing test, T5
 |---|---|
 | How to run, practise, or repeat one errored request | `python -m evals.run --help` |
 | Results against the targets, no API key needed | `python -m evals.report` |
+| Compare search methods offline, no API key needed | `python -m evals.compare_search --help` |
 | Targets, agent sizes and repeats | [gates.yaml](gates.yaml) |
 | What each experiment changes | [experiments/](experiments) |
 | Every answer the router gave | [results/](results), one file per experiment |
