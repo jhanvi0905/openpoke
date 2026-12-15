@@ -280,3 +280,26 @@ def test_the_model_failing_to_embed_falls_back_and_warns_once_per_error(
     assert methods == ["bm25"] * 4
     warned = [r.getMessage() for r in caplog.records if "ROUTER_SEARCH" in r.getMessage()]
     assert len(warned) == 2 and "out of memory" in warned[0] and "bad input" in warned[1]
+
+
+def test_a_model_that_could_not_load_is_tried_again_after_a_while(agents, search, fake_model, monkeypatch):  # noqa: F811
+    """A download that failed for want of a network should not need a restart."""
+    now, tries = [1000.0], []
+
+    def first_fails(self, name):
+        tries.append(now[0])
+        if len(tries) == 1:
+            raise OSError("no network to download the model")
+
+    monkeypatch.setattr(agent_search, "_clock", lambda: now[0])
+    monkeypatch.setattr(FakeModel, "__init__", first_fails)
+    agents(WEEKEND, "Budget")
+    search("embedding")
+
+    methods = []
+    for later in (0, agent_search.RETRY_AFTER - 1, agent_search.RETRY_AFTER, agent_search.RETRY_AFTER + 1):
+        now[0] = 1000.0 + later
+        methods.append(agent_search.search_cards("Sunday").search_method)
+
+    assert methods == ["bm25", "bm25", "embedding", "embedding"]
+    assert tries == [1000.0, 1000.0 + agent_search.RETRY_AFTER]

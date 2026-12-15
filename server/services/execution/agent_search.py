@@ -3,6 +3,7 @@
 import math
 import re
 import threading
+import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ RELEVANT = 5  # best matches for the current message, and the size of a search r
 RECENT = 5
 RRF_K = 60  # reciprocal rank fusion: the usual constant, so one list's top places cannot outvote the other
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
+RETRY_AFTER = 600  # seconds before a model that could not load is tried again
 
 Method = Literal["bm25", "embedding", "hybrid"]
 Embedder = Callable[[list[str]], Sequence[Sequence[float]]]
@@ -268,19 +270,24 @@ class EmbeddingUnavailable(RuntimeError):
 MODEL_ERRORS = (ImportError, OSError, RuntimeError)
 
 _model: Embedder | None = None
-_model_error: Exception | None = None  # why the model could not load; it is not tried again until a restart
+_model_error: Exception | None = None  # why the model could not load; not tried again until RETRY_AFTER has passed
+_model_failed_at = 0.0
+_clock = time.monotonic  # tests put their own clock here
 _model_lock = threading.Lock()  # so turns at the same time load the model once
 
 
 def _model_embedder() -> Embedder:
     """The local embedding model, loaded on first use. fastembed is in requirements-search.txt, not the default install.
 
-    A failed load is remembered, so a missing package or download costs one turn, not every turn.
+    A failed load is remembered for ``RETRY_AFTER`` seconds, so a missing package or download costs one
+    turn in ten minutes, not every turn, and a network that comes back needs no restart.
     """
-    global _model, _model_error
+    global _model, _model_error, _model_failed_at
     with _model_lock:
         if _model_error is not None:
-            raise _model_error
+            if _clock() - _model_failed_at < RETRY_AFTER:
+                raise _model_error
+            _model_error = None
         if _model is None:
             try:
                 from fastembed import TextEmbedding
@@ -289,6 +296,7 @@ def _model_embedder() -> Embedder:
             except Exception as exc:
                 _model_error = EmbeddingUnavailable(f"could not load {EMBEDDING_MODEL}: {exc!r}")
                 _model_error.__cause__ = exc
+                _model_failed_at = _clock()
                 raise _model_error
 
             def embed(texts: list[str]) -> list[list[float]]:
