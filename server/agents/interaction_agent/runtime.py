@@ -1,5 +1,6 @@
 """Interaction Agent Runtime - handles LLM calls for user and agent turns."""
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
@@ -168,7 +169,8 @@ class InteractionAgentRuntime:
             input=text if is_user else content_if_enabled(text),
             version=PROMPT_VERSION,
         ) as span, assistant_pass(turn_ids) as scored_turns:
-            roster_text, names_shown, search_method = render_active_agents(text)  # reloads roster.json
+            # Reloads roster.json, and may rank by the embedding model: off the event loop, which serves every request.
+            roster_text, names_shown, search_method = await asyncio.to_thread(render_active_agents, text)
             roster_names = get_agent_roster().get_agents()
             with tracing_only():
                 span.update(
@@ -315,7 +317,10 @@ class InteractionAgentRuntime:
             for tool_call in parsed_tool_calls:
                 summary.tool_names.append(tool_call.name)
 
-                result = self._execute_tool(tool_call, summary)
+                if tool_call.name == "search_agents":  # may rank by the embedding model, so off the event loop
+                    result = await asyncio.to_thread(self._execute_tool, tool_call, summary)
+                else:
+                    result = self._execute_tool(tool_call, summary)
 
                 if tool_call.name == "send_message_to_agent" and result.success:
                     # The stored name, so two spellings count as one agent.

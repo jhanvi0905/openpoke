@@ -3,6 +3,7 @@
 A stub embedder stands in for the model, so no test loads it.
 """
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -157,3 +158,21 @@ def test_the_default_ranks_by_words_and_never_touches_the_model(agents, shortlis
         "call search_agents before creating a new agent.",
     ]) + "\n</active_agents>" in request["messages"][0]["content"]
     assert result["result"] == {"agents": []}  # BM25 finds no agent without the word
+
+
+def test_ranking_by_meaning_runs_off_the_event_loop(route, search):  # noqa: F811
+    """The model can take a while, and the server's other requests wait on the event loop meanwhile."""
+    on_loop = []
+
+    def embed(texts):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return [[1.0]] * len(texts)
+
+    search("embedding", embed)
+    route("shortlist", [searching("dentist")], [message("Dentist")])
+
+    assert len(on_loop) >= 2 and not any(on_loop)  # the short list, then the search
