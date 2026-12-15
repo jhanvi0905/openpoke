@@ -39,6 +39,7 @@ OpenPoke is a simplified, open-source take on [Interaction Company’s](https://
    **Agent list (Optional)**
    - `ROUTER_ROSTER=full` (default) shows the interaction agent the name of every agent
    - `ROUTER_ROSTER=shortlist` shows at most 10, the best matches for the message and the newest, and lets it search for the rest
+   - `ROUTER_SEARCH=bm25` (default) finds those matches by shared words; `embedding` finds them by meaning, and `hybrid` by both. These two need `pip install -r server/requirements-search.txt`; without the model, BM25 is used
 4. **(Required) Create and activate a Python 3.11+ virtualenv:**
    ```bash
    # Ensure you're using Python 3.11+

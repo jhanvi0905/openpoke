@@ -168,13 +168,15 @@ class InteractionAgentRuntime:
             input=text if is_user else content_if_enabled(text),
             version=PROMPT_VERSION,
         ) as span, assistant_pass(turn_ids) as scored_turns:
-            roster_text, names_shown = render_active_agents(text)  # reloads roster.json
+            roster_text, names_shown, search_method = render_active_agents(text)  # reloads roster.json
             roster_names = get_agent_roster().get_agents()
             with tracing_only():
                 span.update(
                     metadata={
                         "trigger": message_type,
                         "router_roster": self.settings.router_roster,
+                        # What ranked the short list's matches, BM25 if the model failed; None for the full list.
+                        "search_method": search_method,
                         "roster_size": len(roster_names),
                         "roster_names_shown": names_shown,
                         "roster_tokens_est": estimate_tokens(roster_text),
@@ -322,7 +324,7 @@ class InteractionAgentRuntime:
                     summary.user_messages.append(result.user_message)
                 if result.draft_shown:
                     summary.drafts_shown += 1
-                if result.trace_info:
+                if tool_call.name == "send_message_to_agent" and result.trace_info:
                     summary.dispatches.append(result.trace_info)
 
                 tool_message = {

@@ -31,13 +31,13 @@ def render(card: AgentCard) -> str:
 
 
 def newest_agents() -> str:
-    newest_first, hidden = shortlist_agents("")  # an empty message matches nothing, which leaves the newest
+    newest_first, hidden, _ = shortlist_agents("")  # an empty message matches nothing, which leaves the newest
     shown = [render(card) for card in reversed(newest_first)]
     return "\n".join([*shown, f"{hidden} older agents are not shown. Use search_agents to find them."])
 
 
 def search(arguments: dict) -> tuple[str, list[str]]:
-    cards = search_cards(str(arguments.get("query") or ""))
+    cards, _ = search_cards(str(arguments.get("query") or ""))
     return "\n".join(map(render, cards)) or "No matching agents.", [card.name for card in cards]
 
 

@@ -5,8 +5,10 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, NamedTuple
 
+from ...config import get_settings
+from ...logging_config import logger
 from .log_store import agent_slug, get_execution_agent_logs
 from .roster import get_agent_roster
 
@@ -28,14 +30,26 @@ class AgentCard:
     status: str = ""  # first sentence of its latest reply
 
 
-def shortlist_agents(message: str) -> tuple[list[AgentCard], int]:
+class ShortList(NamedTuple):
+    listed: list[AgentCard]
+    hidden: int  # how many agents the list leaves out
+    search_method: Method  # the method that ranked the matches: BM25 when the model failed
+
+
+class Found(NamedTuple):
+    cards: list[AgentCard]
+    search_method: Method
+
+
+def shortlist_agents(message: str) -> ShortList:
     """The best matches for ``message``, then the agents used last, and how many agents that leaves out.
 
     Likeliest first in both parts.
     """
     cards = _load_cards()
-    listed = list(dict.fromkeys(_best_matches(message, cards) + _used_last(cards)))
-    return listed, len(cards) - len(listed)
+    matches, method = _best_matches(message, cards)
+    listed = list(dict.fromkeys(matches + _used_last(cards)))
+    return ShortList(listed, len(cards) - len(listed), method)
 
 
 def _used_last(cards: list[AgentCard]) -> list[AgentCard]:
@@ -54,9 +68,9 @@ def _used_last(cards: list[AgentCard]) -> list[AgentCard]:
     return [cards[place] for place in latest]
 
 
-def search_cards(query: str) -> list[AgentCard]:
+def search_cards(query: str) -> Found:
     """The agents that best match ``query``, out of all of them. Reads files, never writes."""
-    return _best_matches(query, _load_cards())
+    return Found(*_best_matches(query, _load_cards()))
 
 
 def _load_cards() -> list[AgentCard]:
@@ -104,8 +118,29 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", text.lower())
 
 
-def _best_matches(query: str, cards: list[AgentCard]) -> list[AgentCard]:
-    return rank_cards(query, cards, "bm25")[:RELEVANT]
+def _best_matches(query: str, cards: list[AgentCard]) -> tuple[list[AgentCard], Method]:
+    """The ``RELEVANT`` best, ranked as ROUTER_SEARCH says, and the method used.
+
+    The model is optional, so if it cannot load or fails, BM25 ranks instead and the turn goes on.
+    """
+    method: Method = get_settings().router_search  # type: ignore[assignment]
+    if method != "bm25":
+        try:
+            return rank_cards(query, cards, method)[:RELEVANT], method
+        except Exception as exc:
+            _warn_once(f"ROUTER_SEARCH={method} failed, so agents are ranked by BM25 instead: {exc!r}")
+    return rank_cards(query, cards, "bm25")[:RELEVANT], "bm25"
+
+
+_warned = False
+
+
+def _warn_once(text: str) -> None:
+    """Once per process, so a missing model does not fill the log every turn."""
+    global _warned
+    if not _warned:
+        _warned = True
+        logger.warning(text)
 
 
 def rank_cards(query: str, cards: list[AgentCard], method: Method, embed: Embedder | None = None) -> list[AgentCard]:
@@ -113,7 +148,6 @@ def rank_cards(query: str, cards: list[AgentCard], method: Method, embed: Embedd
 
     BM25 leaves out cards that share no word with the query; embeddings and hybrid rank them all.
     ``embed`` turns texts into vectors; by default the local model, loaded on first use.
-    Nothing in the app calls this with anything but BM25 yet.
     """
     if method == "bm25":
         order = _bm25_order(query, cards)
@@ -184,15 +218,25 @@ def _fused(orders: list[list[int]]) -> list[int]:
 
 
 _model: Embedder | None = None
+_model_error: Exception | None = None  # why the model could not load; it is not tried again until a restart
 
 
 def _model_embedder() -> Embedder:
-    """The local embedding model, loaded on first use. fastembed is in requirements-search.txt, not the default install."""
-    global _model
-    if _model is None:
-        from fastembed import TextEmbedding
+    """The local embedding model, loaded on first use. fastembed is in requirements-search.txt, not the default install.
 
-        model = TextEmbedding(EMBEDDING_MODEL)
+    A failed load is remembered, so a missing package or download costs one turn, not every turn.
+    """
+    global _model, _model_error
+    if _model_error is not None:
+        raise _model_error
+    if _model is None:
+        try:
+            from fastembed import TextEmbedding
+
+            model = TextEmbedding(EMBEDDING_MODEL)
+        except Exception as exc:
+            _model_error = exc
+            raise
         vectors: dict[str, list[float]] = {}  # a text always gets the same vector, so each is embedded once
 
         def embed(texts: list[str]) -> list[list[float]]:

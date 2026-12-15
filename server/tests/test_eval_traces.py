@@ -96,7 +96,7 @@ def test_searches_are_sent_with_their_synthetic_queries(traced):
     first, second = _meta(routing, "searches")
     assert _meta(routing, "search_count") == 2
     assert (first["query"], first["success"], first["agents_found"][0]) == ("bangalore flight booking", True, OWNER)
-    assert second == {"query": "zebra", "success": True, "agents_found": []}
+    assert second == {"query": "zebra", "success": True, "agents_found": [], "search_method": "bm25"}
 
 
 def test_no_dispatch_leaves_the_choice_empty(traced):

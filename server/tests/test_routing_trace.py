@@ -118,8 +118,9 @@ def test_an_agent_made_earlier_in_the_turn_is_not_called_unseen(route, mode):
 def test_each_search_is_recorded_and_finding_nothing_differs_from_failing(route):
     spans = route("shortlist", [search("dentist")], [search("zebra"), search("")], [message("Dentist")])
 
-    found = [{"success": True, "agents_found": ["Dentist"]}, {"success": True, "agents_found": []},
-             {"success": False, "agents_found": []}]
+    found = [{"success": True, "agents_found": ["Dentist"], "search_method": "bm25"},
+             {"success": True, "agents_found": [], "search_method": "bm25"},
+             {"success": False, "agents_found": [], "search_method": None}]  # a failed search ran no method
     [turn] = spans["interaction.turn"]
     assert (_meta(turn, "search_count"), _meta(turn, "searches")) == (3, found)
     assert [{key: _meta(s, key) for key in found[0]} for s in spans["search_agents"]] == found
@@ -151,7 +152,7 @@ def test_queries_and_results_are_sent_with_the_opt_in(route, capture):
     spans = route("shortlist", [search("dentist tooth ache query")], [message("Dentist")])
 
     assert _meta(spans["interaction.turn"][0], "searches") == [
-        {"query": "dentist tooth ache query", "success": True, "agents_found": ["Dentist"]}]
+        {"query": "dentist tooth ache query", "success": True, "agents_found": ["Dentist"], "search_method": "bm25"}]
     [searched] = spans["search_agents"]
     assert json.loads(searched.attributes["langfuse.observation.input"]) == {"query": "dentist tooth ache query"}
     assert json.loads(searched.attributes["langfuse.observation.output"]) == {"agents": [
