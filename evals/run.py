@@ -35,7 +35,8 @@ os.environ.update(OPENPOKE_DATA_DIR=WORK_DIR, OPENROUTER_BASE_URL="https://api.m
 from evals import experiments, report, results_file  # noqa: E402
 from evals.roster_gen import GATES, QUERIES, QUERIES_PATH, make_world  # noqa: E402
 from server import observability  # noqa: E402
-from server.agents.interaction_agent.agent import build_system_prompt, prepare_message_with_history  # noqa: E402
+from server.agents.interaction_agent.agent import (  # noqa: E402
+    build_system_prompt, prepare_message_with_history, render_active_agents)
 from server.agents.interaction_agent.runtime import InteractionAgentRuntime  # noqa: E402
 from server.agents.interaction_agent.tools import (  # noqa: E402
     ToolResult, chosen_agent_seen, describe_search, format_tool_result, get_tool_schemas, handle_tool_call,
@@ -46,14 +47,14 @@ from server.observability import (  # noqa: E402
     estimate_tokens, flush_tracing, get_langfuse, new_trace, prompt_version, traced_observation, tracing_only,
 )
 from server.openrouter_client import OpenRouterError, request_chat_completion  # noqa: E402
-from server.services.execution import log_store, roster  # noqa: E402
+from server.services.execution import agent_search, log_store, roster  # noqa: E402
 from server.services.execution.log_store import agent_slug  # noqa: E402
 
 LIVE = GATES["live"]
 MAX_CALLS = InteractionAgentRuntime.MAX_TOOL_ITERATIONS
 ATTEMPTS = 4
 PARALLEL = 4
-APP_DEFAULTS = {"router_roster": "full"}  # whatever .env says, an experiment starts from the app as it ships
+APP_DEFAULTS = {"router_roster": "full", "router_search": "bm25"}  # whatever .env says, an experiment starts from the app as it ships
 REUSE_LINE = "Don't worry if the agent name is unrelated"  # part of the prompt line that a rule replaces
 
 
@@ -171,8 +172,11 @@ def send_scores(routing, row: dict) -> None:
 
 
 async def route(query: dict, messages: list, experiment: experiments.Experiment, n: int, known: set[str],
-                cache_key: str, practice: bool, slots: asyncio.Semaphore) -> dict:
-    """Run one request, as one trace, until the router's first dispatch."""
+                cache_key: str, practice: bool, slots: asyncio.Semaphore, search_method: str | None = None) -> dict:
+    """Run one request, as one trace, until the router's first dispatch.
+
+    ``search_method`` ranked the list: as the app traces it, None when nothing was ranked.
+    """
     listed = re.search(r"<active_agents>\n(.*?)\n</active_agents>", messages[0]["content"], re.S).group(1)
     listed_names = [unescape(name) for name in re.findall(r'<agent name="([^"]*)"', listed)]
     owner = query["owner"] and agent_slug(query["owner"])
@@ -194,8 +198,8 @@ async def route(query: dict, messages: list, experiment: experiments.Experiment,
                   traced_observation("t5.routing", input=query["text"]) as routing):
                 with tracing_only():
                     routing.update(metadata={
-                        "router_roster": mode, "roster_size": len(known), "roster_names_shown": listed_names,
-                        "roster_tokens_est": estimate_tokens(listed)})
+                        "router_roster": mode, "search_method": search_method, "roster_size": len(known),
+                        "roster_names_shown": listed_names, "roster_tokens_est": estimate_tokens(listed)})
                 while row["calls"] < MAX_CALLS and not names:
                     response = (practise(query, messages, tools) if practice
                                 else await ask(messages, system, tools, cache_key))
@@ -264,6 +268,26 @@ def check_budget(planned: int, spent: int, limit: int | None) -> None:
     print(f"{plan}.")
 
 
+def agent_list(experiment: experiments.Experiment, text: str) -> tuple[str, str | None]:
+    """The <active_agents> for ``text``, and the method that ranked it: None for a list the app did not rank."""
+    if experiment.agent_list:
+        return experiment.agent_list(), None
+    listing = render_active_agents(text)
+    return listing.text, listing.search_method
+
+
+def check_model(experiment: experiments.Experiment) -> None:
+    """A paid run by meaning needs the model: the app would quietly rank by BM25, and the run be mislabelled."""
+    method = experiment.settings.get("router_search", APP_DEFAULTS["router_search"])
+    if method == "bm25":
+        return
+    try:
+        agent_search._model_embedder()
+    except Exception as exc:
+        raise SystemExit(f"router_search={method} needs the embedding model, which could not load ({exc!r}). "
+                         "Install it with pip install -r server/requirements-search.txt, or use --practice.")
+
+
 def app_version() -> dict:
     """The app under every experiment. Call it with the app's default settings."""
     commit = observability.resolve_release() or os.getenv("LANGFUSE_RELEASE") or "unknown"
@@ -282,6 +306,8 @@ async def main(args: argparse.Namespace) -> None:
     if args.practice:
         args.out = Path(tempfile.mkdtemp(dir=WORK_DIR)) / "practice.csv"
         observability.set_langfuse_client(observability._NoopLangfuse())
+    if not args.practice:
+        check_model(experiments.load(args.experiment))
     spent = results_file.prepare(args.out)
     if not args.practice:
         check_budget(len(args.sizes) * len(args.repeats) * len(queries), spent, args.max_requests)
@@ -294,9 +320,9 @@ async def main(args: argparse.Namespace) -> None:
     settings.variant = args.experiment
     slots = asyncio.Semaphore(PARALLEL)
 
-    async def route_and_save(query: dict, prompt: list, n: int, repeat: int, known: set[str]) -> None:
+    async def route_and_save(query: dict, prompt: list, method: str | None, n: int, repeat: int, known: set[str]) -> None:
         cache_key = f"{args.experiment}-{n}-{repeat}"
-        row = await route(query, prompt, experiment, n, known, cache_key, args.practice, slots)
+        row = await route(query, prompt, experiment, n, known, cache_key, args.practice, slots, method)
         results_file.append({**row, **run, "agents": n, "repeat": repeat}, args.out)  # at once, so a stopped run keeps it
 
     for n in args.sizes:
@@ -307,12 +333,11 @@ async def main(args: argparse.Namespace) -> None:
             known = {agent_slug(name) for name in make_world(n, world, seed=repeat)}
             roster._agent_roster = roster.AgentRoster(world / "execution_agents" / "roster.json")
             log_store._execution_agent_logs = log_store.ExecutionAgentLogStore(world / "execution_agents")
-            prompts = [
-                prepare_message_with_history(
-                    query["text"], "", active_agents=experiment.agent_list() if experiment.agent_list else None)
-                for query in queries]
+            lists = [agent_list(experiment, query["text"]) for query in queries]
             await asyncio.gather(*(
-                route_and_save(query, prompt, n, repeat, known) for query, prompt in zip(queries, prompts)))
+                route_and_save(query, prepare_message_with_history(query["text"], "", active_agents=text), method,
+                               n, repeat, known)
+                for query, (text, method) in zip(queries, lists)))
             print(f"{n} agents, repeat {repeat}: done", flush=True)
     flush_tracing()
     if args.practice:

@@ -76,7 +76,7 @@ def router(monkeypatch):
     monkeypatch.setattr(llm_client, "_post_chat_completion", answer)
     monkeypatch.setattr(asyncio, "sleep", lambda _: sleep(0))  # no waiting between attempts
     settings = get_settings()
-    for name in ("variant", "repeat", "seed", "router_roster"):  # the runner overwrites these; put them back afterwards
+    for name in ("variant", "repeat", "seed", "router_roster", "router_search"):  # the runner overwrites these; put them back afterwards
         monkeypatch.setattr(settings, name, getattr(settings, name))
     monkeypatch.setattr(roster, "_agent_roster", roster._agent_roster)
     monkeypatch.setattr(log_store, "_execution_agent_logs", log_store._execution_agent_logs)
