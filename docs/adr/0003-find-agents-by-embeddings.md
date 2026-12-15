@@ -2,6 +2,8 @@
 
 Date: 2026-12-15. Status: accepted. Follows [ADR 2](0002-keep-the-full-agent-list-as-default.md). Spec: [#17](https://github.com/jhanvi0905/openpoke/issues/17). Ticket: [#19](https://github.com/jhanvi0905/openpoke/issues/19).
 
+Status update: [#20](https://github.com/jhanvi0905/openpoke/issues/20) wires the rankers behind `ROUTER_SEARCH` (default `bm25`), so the app still ranks by BM25 unless it is set.
+
 ## Decision
 
 Embeddings only, ranked by cosine similarity, is the method that gets paid live runs. Hybrid also passed the mark but missed Q13 in every world. BM25 stays the app's default until the live runs say otherwise.
@@ -57,6 +59,41 @@ The searches the router actually wrote in the short-list run, at 1,000 agents:
 | N02, a budget meeting with Nital | Nital project budget reply | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
 
 N02's trap is listed by every method, as it is today. N01's trap is new: BM25 did not list it at 1,000 agents, and embeddings list it 2nd. In ADR 2 the short list got N01 right in all 6 runs, so the live runs must check that this does not get worse.
+
+## Unseen requests (#15)
+
+Run after the decision, on [`unseen_requests.yaml`](../../evals/unseen_requests.yaml), in the same worlds and with the same pass mark. Nothing above was changed because of it. Owner listed, of 60 (20 requests, 3 seeds):
+
+| Method | 100 agents | 1,000 agents | Per seed at 1,000 | Missed at 1,000 | Passes |
+|---|---|---|---|---|---|
+| BM25 | 47 (78%) | 45 (75%) | 15, 15, 15 | U11, U15, U16, U19, U20 in every seed | no |
+| Embeddings | 57 (95%) | 55 (92%) | 19, 18, 18 | U19 in every seed, U16 in seeds 2 and 3 | yes, by the smallest margin |
+| Hybrid | 57 (95%) | 54 (90%) | 18, 18, 18 | U11, U20 in every seed | yes, by the smallest margin |
+
+**Embeddings pass on the unseen requests, but only just:** 18 of 20 is exactly 90%, in seeds 2 and 3. One more miss in any seed would fail it. U19, "Let the planner who gathered the shortlist of locations know it really helped", ranks its owner "Alex Rivera offsite venues" 77th to 81st at 1,000 agents, worse than BM25's 9th. U16, "Is a second suitcase allowed on my way to India?", ranks "Flight to Bangalore" 5th or 6th.
+
+Owner's rank for the requests some method missed, at 1,000 agents, seeds 1, 2, 3:
+
+| Request | Owner | BM25 | Embeddings | Hybrid |
+|---|---|---|---|---|
+| U11 | Priya overdue invoice | 126, 118, 121 | 4, 4, 4 | 16, 15, 17 |
+| U15 | Q3 Budget Analysis | 10, 10, 10 | 2, 2, 2 | 1, 1, 1 |
+| U16 | Flight to Bangalore | 8, 8, 7 | 5, 6, 6 | 2, 2, 2 |
+| U19 | Alex Rivera offsite venues | 9, 9, 9 | 77, 80, 81 | 5, 5, 5 |
+| U20 | Lunch with Alex Chen | 72, 75, 65 | 1, 1, 1 | 22, 23, 21 |
+
+Traps, from each look-alike's `looks_like`, reported only: rank of the agent it could be mistaken for, seeds 1, 2, 3:
+
+| Request | Trap | Agents | BM25 | Embeddings | Hybrid |
+|---|---|---|---|---|---|
+| U21, a new quote from Rohan | Rohan vendor quote | 100 | 2, 2, 2 | 1, 1, 1 | 1, 1, 1 |
+| U21 | Rohan vendor quote | 1,000 | 3, 3, 3 | 1, 1, 1 | 1, 1, 1 |
+| U22, a separate hike with Jordan | Jordan weekend hike | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| U22 | Jordan weekend hike | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+
+Every method lists both traps, embeddings 1st. Rejecting them is the router's job, which only the live runs test. No live run has used these requests, so there are no router searches to rank. Every rank: [`unseen_requests.md`](../../evals/results/search/unseen_requests.md).
+
+The request is now embedded on its own, not in one batch with the cards. That moved one rank in the 24 requests: Q18's owner went from 2nd to 3rd with embeddings at 1,000 agents, still listed, because its score and the next agent's differ by less than 0.0001.
 
 ## Limits
 
