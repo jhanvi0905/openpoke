@@ -8,6 +8,7 @@ These test which agent the router picks for a request (the live routing test, T5
 | Results against the targets, no API key needed | `python -m evals.report` |
 | Compare search methods offline, no API key needed | `python -m evals.compare_search --help` |
 | Targets, agent sizes and repeats | [gates.yaml](gates.yaml) |
+| The requests: the 24 every design used, 2 held out from spec #6, and 24 unseen ones for the next experiment (`--queries`) | [routing_queries.yaml](routing_queries.yaml), [held_out_queries.yaml](held_out_queries.yaml), [unseen_requests.yaml](unseen_requests.yaml) |
 | What each experiment changes | [experiments/](experiments) |
 | Every answer the router gave | [results/](results), one file per experiment |
 | What was decided, and why | [docs/adr/](../docs/adr) |
