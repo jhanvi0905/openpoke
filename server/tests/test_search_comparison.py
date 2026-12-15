@@ -2,7 +2,7 @@
 
 import yaml
 
-from evals.compare_search import compare
+from evals.compare_search import compare, summary
 from evals.roster_gen import QUERIES
 
 
@@ -49,3 +49,30 @@ def test_runs_a_queries_file_with_its_own_agents(agent_stores, tmp_path):
     path.write_text(yaml.safe_dump(queries), encoding="utf-8")
     rows, _ = compare(yaml.safe_load(path.read_text()), sizes=[100], seeds=[1], methods=["bm25"], work_dir=tmp_path)
     assert [(row["id"], row["owner_rank"], row["listed"]) for row in rows] == [("X01", 1, True)]
+
+
+PARIS = {
+    "owner_agents": [
+        {"name": "Paris museum tickets", "first_task": "Book two Louvre tickets for Sunday."},
+        {"name": "Rome train", "first_task": "Book the train from Rome to Florence."},
+    ],
+    "edited_agent": {"name": "Paris museum tickets", "later_tasks": []},
+    "queries": [
+        {"id": "X01", "text": "Change the Louvre booking to Monday.", "owner": "Paris museum tickets"},
+        {"id": "X02", "text": "Book Louvre tickets for my parents too.", "owner": None,
+         "kind": "look_alike", "looks_like": "Paris museum tickets"},
+    ],
+}
+
+
+def test_a_look_alike_request_names_its_trap_in_looks_like(agent_stores, tmp_path):
+    rows, _ = compare(PARIS, sizes=[100], seeds=[1], methods=["bm25"], work_dir=tmp_path)
+    assert (by_id(rows)["X02"]["trap"], by_id(rows)["X02"]["trap_rank"]) == ("Paris museum tickets", 1)
+
+
+def test_the_rank_tables_list_the_requests_of_the_queries_file(agent_stores, tmp_path):
+    rows, _ = compare(PARIS, sizes=[100], seeds=[1], methods=["bm25"], work_dir=tmp_path)
+    text = summary(rows, [])
+    assert "| X01 | Paris museum tickets | 100 | 2 |" in text
+    assert "| X02 | Paris museum tickets | 100 | 1 |" in text
+    assert "Q12" not in text and "N01" not in text

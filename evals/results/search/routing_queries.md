@@ -15,27 +15,59 @@ Owner listed among the 10 shown (5 best matches, then the 5 used last). Pass mar
 
 Owner's rank for the request itself, seeds 1, 2, 3:
 
-| Method | Agents | Q12 | Q13 | Q16 | Q19 |
+| Request | Owner | Agents | bm25 | embedding | hybrid |
 |---|---|---|---|---|---|
-| bm25 | 100 | 11, 11, 10 | 5, 4, 4 | 7, 7, 7 | 3, 3, 3 |
-| bm25 | 1,000 | 10, 11, 10 | 62, 69, 69 | 7, 7, 6 | 3, 3, 3 |
-| embedding | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
-| embedding | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
-| hybrid | 100 | 4, 4, 4 | 2, 1, 2 | 2, 2, 2 | 1, 1, 1 |
-| hybrid | 1,000 | 3, 3, 3 | 9, 10, 9 | 2, 2, 2 | 1, 1, 1 |
+| Q01 | Nital project budget reply | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q01 | Nital project budget reply | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q02 | Rohan vendor quote | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q02 | Rohan vendor quote | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q03 | Meera invoice 4821 | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q03 | Meera invoice 4821 | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q04 | Q3 planning sync | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q04 | Q3 planning sync | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q05 | Sam contract renewal | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q05 | Sam contract renewal | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q06 | Rohan cloud migration | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q06 | Rohan cloud migration | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q07 | Priya overdue invoice | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q07 | Priya overdue invoice | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q08 | Tokyo Restaurant Search | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q08 | Tokyo Restaurant Search | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q09 | Q3 Budget Analysis | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q09 | Q3 Budget Analysis | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q10 | Jordan weekend hike | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q10 | Jordan weekend hike | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q11 | Nital project budget reply | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q11 | Nital project budget reply | 1,000 | 2, 2, 2 | 1, 1, 1 | 1, 1, 1 |
+| Q12 | Rohan vendor quote | 100 | 11, 11, 10 | 1, 1, 1 | 4, 4, 4 |
+| Q12 | Rohan vendor quote | 1,000 | 10, 11, 10 | 1, 1, 1 | 3, 3, 3 |
+| Q13 | Nital weekend plans | 100 | 5, 4, 4 | 1, 1, 1 | 2, 1, 2 |
+| Q13 | Nital weekend plans | 1,000 | 62, 69, 69 | 1, 1, 1 | 9, 10, 9 |
+| Q14 | Lunch with Alex Chen | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q14 | Lunch with Alex Chen | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q15 | Alex Rivera offsite venues | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q15 | Alex Rivera offsite venues | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q16 | Alex Chen catering | 100 | 7, 7, 7 | 1, 1, 1 | 2, 2, 2 |
+| Q16 | Alex Chen catering | 1,000 | 7, 7, 6 | 1, 1, 1 | 2, 2, 2 |
+| Q17 | Jordan weekend hike | 100 | 5, 5, 5 | 1, 1, 1 | 1, 1, 1 |
+| Q17 | Jordan weekend hike | 1,000 | 4, 4, 4 | 1, 1, 1 | 1, 1, 1 |
+| Q18 | Flight to Bangalore | 100 | 3, 3, 3 | 2, 2, 2 | 2, 2, 2 |
+| Q18 | Flight to Bangalore | 1,000 | 3, 3, 3 | 3, 3, 3 | 2, 2, 2 |
+| Q19 | Mom birthday reminder | 100 | 3, 3, 3 | 1, 1, 1 | 1, 1, 1 |
+| Q19 | Mom birthday reminder | 1,000 | 3, 3, 3 | 1, 1, 1 | 1, 1, 1 |
+| Q20 | Tokyo Restaurant Search | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| Q20 | Tokyo Restaurant Search | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
 
 Trap agent's rank for the look-alike request (reported only, never a fail), seeds 1, 2, 3:
 
-| Method | Agents | N01 | N02 |
-|---|---|---|---|
-| bm25 | 100 | 5, 14, 13 | 1, 1, 1 |
-| bm25 | 1,000 | 76, 82, 81 | 1, 1, 1 |
-| embedding | 100 | 2, 2, 2 | 1, 1, 1 |
-| embedding | 1,000 | 2, 2, 2 | 1, 1, 1 |
-| hybrid | 100 | 2, 6, 6 | 1, 1, 1 |
-| hybrid | 1,000 | 14, 11, 18 | 1, 1, 1 |
+| Request | Trap | Agents | bm25 | embedding | hybrid |
+|---|---|---|---|---|---|
+| N01 | Meera invoice 4821 | 100 | 5, 14, 13 | 2, 2, 2 | 2, 6, 6 |
+| N01 | Meera invoice 4821 | 1,000 | 76, 82, 81 | 2, 2, 2 | 14, 11, 18 |
+| N02 | Nital project budget reply | 100 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
+| N02 | Nital project budget reply | 1,000 | 1, 1, 1 | 1, 1, 1 | 1, 1, 1 |
 
-Rank for each search the router wrote in the live short-list run (owner, or the trap for N01/N02), in the world that run used:
+Rank for each search the router wrote in the live short-list run (owner, or the trap for a look-alike), in the world that run used:
 
 | ID | Agents | Seed | Search | bm25 | embedding | hybrid |
 |---|---|---|---|---|---|---|

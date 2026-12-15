@@ -36,9 +36,13 @@ SIZES = GATES["live"]["agents"]
 SEEDS = [1, 2, 3]  # the worlds of the live runs: repeat r uses seed r
 PASS_SIZE = 1000
 PASS_MARK = GATES["deterministic"]["T2"]["recall_at_10_min"]
-# Look-alike requests and the agent each could be mistaken for. Read from a query's ``trap``
-# field when it has one; these two are only named in comments in routing_queries.yaml.
+# Look-alike requests and the agent each could be mistaken for. Read from a query's ``trap`` or
+# ``looks_like`` field when it has one; these two are only named in comments in routing_queries.yaml.
 TRAPS = {"N01": "Meera invoice 4821", "N02": "Nital project budget reply"}
+
+
+def _trap(query: dict) -> str | None:
+    return query.get("trap") or query.get("looks_like") or TRAPS.get(query["id"])
 ROUTER_SEARCHES = EVALS_DIR / "results" / "short_list.csv"
 
 
@@ -48,6 +52,7 @@ def compare(queries: dict, sizes=SIZES, seeds=SEEDS, methods=METHODS, embed=None
     worlds = queries if "owner_agents" in queries else QUERIES
     work_dir = Path(work_dir or tempfile.mkdtemp(prefix="openpoke-search-"))
     requests, searches = [], []
+    traps = {query["id"]: _trap(query) for query in queries["queries"]}
     for n in sizes:
         for seed in seeds:
             directory = work_dir / f"{n}-{seed}"
@@ -61,7 +66,7 @@ def compare(queries: dict, sizes=SIZES, seeds=SEEDS, methods=METHODS, embed=None
             for method in methods:
                 rank = _ranker(cards, method, embed)
                 for query in queries["queries"]:
-                    owner, trap = query.get("owner"), query.get("trap", TRAPS.get(query["id"]))
+                    owner, trap = query.get("owner"), traps[query["id"]]
                     if owner and agent_slug(owner) not in in_world:
                         continue
                     ranked = rank(query["text"])
@@ -75,7 +80,7 @@ def compare(queries: dict, sizes=SIZES, seeds=SEEDS, methods=METHODS, embed=None
                 for written in router_searches:
                     if (int(written["agents"]), int(written["repeat"])) != (n, seed) or not written.get("searches"):
                         continue
-                    target = written.get("owner") or TRAPS.get(written["id"])
+                    target = written.get("owner") or traps.get(written["id"])
                     if not target or agent_slug(target) not in in_world:
                         continue
                     for search in written["searches"].split(" || "):
@@ -133,25 +138,28 @@ def summary(requests: list[dict], searches: list[dict]) -> str:
             lines.append(f"| {method} | {n:,} | " + " | ".join(cells)
                          + f" | {hits}/{len(rows)} ({hits / len(rows):.0%}) | {missed_text or 'none'} | {passes} |")
 
-    def ranks_table(title, rows, key, ids):
-        out = ["", title, "", "| Method | Agents | " + " | ".join(ids) + " |", "|---" * (len(ids) + 2) + "|"]
-        for method in methods:
+    def ranks_table(title, rows, agent, key):
+        """One row per request of the queries file and world size, one column per method."""
+        rows = [row for row in rows if key in row]
+        out = ["", title, "", f"| Request | {agent.capitalize()} | Agents | " + " | ".join(methods) + " |",
+               "|---" * (len(methods) + 3) + "|"]
+        for qid, name in dict.fromkeys((row["id"], row[agent]) for row in rows):
             for n in sizes:
                 cells = []
-                for qid in ids:
-                    found = [str(row[key]) for row in rows if row["method"] == method and row["agents"] == n
-                             and row["id"] == qid and key in row]
+                for method in methods:
+                    found = [str(row[key]) for row in rows
+                             if row["method"] == method and row["agents"] == n and row["id"] == qid]
                     cells.append(", ".join(found) or "-")
-                out.append(f"| {method} | {n:,} | " + " | ".join(cells) + " |")
-        return out
+                out.append(f"| {qid} | {name} | {n:,} | " + " | ".join(cells) + " |")
+        return out if rows else []
 
-    lines += ranks_table("Owner's rank for the request itself, seeds " + ", ".join(map(str, seeds)) + ":",
-                         owned, "owner_rank", ["Q12", "Q13", "Q16", "Q19"])
+    seeds_text = ", ".join(map(str, seeds))
+    lines += ranks_table(f"Owner's rank for the request itself, seeds {seeds_text}:", owned, "owner", "owner_rank")
     lines += ranks_table("Trap agent's rank for the look-alike request (reported only, never a fail), seeds "
-                         + ", ".join(map(str, seeds)) + ":", requests, "trap_rank", list(TRAPS))
+                         f"{seeds_text}:", requests, "trap", "trap_rank")
     if searches:
         lines += ["", "Rank for each search the router wrote in the live short-list run "
-                  "(owner, or the trap for N01/N02), in the world that run used:", "",
+                  "(owner, or the trap for a look-alike), in the world that run used:", "",
                   "| ID | Agents | Seed | Search | " + " | ".join(methods) + " |", "|---" * (len(methods) + 4) + "|"]
         seen = {}
         for row in searches:
