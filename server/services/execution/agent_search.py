@@ -2,6 +2,7 @@
 
 import math
 import re
+import threading
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -93,18 +94,21 @@ class _Cached:
 # Reading 1,000 long logs takes over a second, and embedding 1,000 cards longer, so each card and its
 # vector are kept until its log changes. One entry per agent, by slug, as the logs are.
 _card_cache: dict[str, _Cached] = {}
+_cache_lock = threading.Lock()  # turns rank in worker threads, so two can read and fill the cache at once
 
 
 def _load_card(name: str) -> AgentCard:
     logs = get_execution_agent_logs()
     version = logs.version(name)  # before reading, so a log that grows meanwhile is read again next time
     slug = agent_slug(name)
-    cached = _card_cache.get(slug)
-    if cached and cached.version == version and cached.card.name == name:
-        return cached.card
+    with _cache_lock:
+        cached = _card_cache.get(slug)
+        if cached and cached.version == version and cached.card.name == name:
+            return cached.card
     if version is None:
         card = AgentCard(name)
-        _card_cache[slug] = _Cached(version, card)
+        with _cache_lock:
+            _card_cache[slug] = _Cached(version, card)
         return card
 
     entries = list(logs.iter_entries(name))
@@ -116,7 +120,8 @@ def _load_card(name: str) -> AgentCard:
         status=_first_sentence(replies[-1]) if replies else "",
     )
     if entries:  # a failed read also gives no entries, and must be tried again
-        _card_cache[slug] = _Cached(version, card)
+        with _cache_lock:
+            _card_cache[slug] = _Cached(version, card)
     return card
 
 
@@ -218,17 +223,20 @@ def _embedding_order(query: str, cards: list[AgentCard], embed: Embedder) -> lis
 def _card_vectors(cards: list[AgentCard], embed: Embedder) -> list[Sequence[float]]:
     """Each card's text embedded: from the card cache when ``embed`` made it for this very card, else now."""
     found: dict[int, Sequence[float]] = {}
-    for i, card in enumerate(cards):
-        cached = _card_cache.get(agent_slug(card.name))
-        if cached and cached.card == card and cached.embedder is embed and cached.vector is not None:
-            found[i] = cached.vector
+    with _cache_lock:
+        for i, card in enumerate(cards):
+            cached = _card_cache.get(agent_slug(card.name))
+            if cached and cached.card == card and cached.embedder is embed and cached.vector is not None:
+                found[i] = cached.vector
     missing = [i for i in range(len(cards)) if i not in found]
     if missing:
-        for i, vector in zip(missing, embed([_card_text(cards[i]) for i in missing])):
-            found[i] = vector
-            cached = _card_cache.get(agent_slug(cards[i].name))
-            if cached and cached.card == cards[i]:
-                cached.vector, cached.embedder = vector, embed
+        vectors = list(embed([_card_text(cards[i]) for i in missing]))  # outside the lock: it can take a while
+        with _cache_lock:
+            for i, vector in zip(missing, vectors):
+                found[i] = vector
+                cached = _card_cache.get(agent_slug(cards[i].name))
+                if cached and cached.card == cards[i]:
+                    cached.vector, cached.embedder = vector, embed
     return [found[i] for i in range(len(cards))]
 
 
@@ -248,6 +256,7 @@ def _fused(orders: list[list[int]]) -> list[int]:
 
 _model: Embedder | None = None
 _model_error: Exception | None = None  # why the model could not load; it is not tried again until a restart
+_model_lock = threading.Lock()  # so turns at the same time load the model once
 
 
 def _model_embedder() -> Embedder:
@@ -256,19 +265,20 @@ def _model_embedder() -> Embedder:
     A failed load is remembered, so a missing package or download costs one turn, not every turn.
     """
     global _model, _model_error
-    if _model_error is not None:
-        raise _model_error
-    if _model is None:
-        try:
-            from fastembed import TextEmbedding
+    with _model_lock:
+        if _model_error is not None:
+            raise _model_error
+        if _model is None:
+            try:
+                from fastembed import TextEmbedding
 
-            model = TextEmbedding(EMBEDDING_MODEL)
-        except Exception as exc:
-            _model_error = exc
-            raise
+                model = TextEmbedding(EMBEDDING_MODEL)
+            except Exception as exc:
+                _model_error = exc
+                raise
 
-        def embed(texts: list[str]) -> list[list[float]]:
-            return [vector.tolist() for vector in model.embed(texts)]
+            def embed(texts: list[str]) -> list[list[float]]:
+                return [vector.tolist() for vector in model.embed(texts)]
 
-        _model = embed
-    return _model
+            _model = embed
+        return _model

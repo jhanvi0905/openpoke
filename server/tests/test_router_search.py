@@ -7,7 +7,10 @@ import asyncio
 import os
 import subprocess
 import sys
+import threading
+import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -217,3 +220,28 @@ def test_each_card_is_embedded_once_until_its_log_changes_and_each_message_every
     get_execution_agent_logs().record_agent_response("Budget", "Paid.")
     shown("Sunday is better")
     assert sorted(fake_model) == ["Send the budget. Paid. Budget", "Sunday is better"]
+
+
+def test_turns_at_the_same_time_load_the_model_once(agents, search, no_model, monkeypatch):  # noqa: F811
+    """Turns rank in worker threads, so two can ask for the model before either has it."""
+    loads, gate = [], threading.Event()
+
+    class SlowModel(FakeModel):
+        def __init__(self, name):
+            loads.append(name)
+            gate.wait(5)
+
+    monkeypatch.setitem(sys.modules, "fastembed", types.SimpleNamespace(TextEmbedding=SlowModel))
+    agents(WEEKEND, ("Budget", "Send the budget.", "Sent."))
+    search("embedding")
+
+    with ThreadPoolExecutor(4) as pool:
+        found = [pool.submit(agent_search.search_cards, "Sunday") for _ in range(4)]
+        deadline = time.monotonic() + 0.5  # long enough for a second load to start, if one could
+        while len(loads) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        gate.set()
+        methods = [future.result().search_method for future in found]
+
+    assert loads == [agent_search.EMBEDDING_MODEL]
+    assert methods == ["embedding"] * 4
