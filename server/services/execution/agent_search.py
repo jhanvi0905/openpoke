@@ -22,15 +22,29 @@ class AgentCard:
 
 
 def shortlist_agents(message: str) -> tuple[list[AgentCard], int]:
-    """The best matches for ``message``, then the newest agents, and how many agents that leaves out.
+    """The best matches for ``message``, then the agents used last, and how many agents that leaves out.
 
-    Newest first, so that both parts start with their likeliest agent. There is no date to go by:
-    the newest are the last in roster.json.
+    Likeliest first in both parts.
     """
     cards = _load_cards()
-    newest = cards[: -RECENT - 1 : -1]
-    listed = list(dict.fromkeys(_best_matches(message, cards) + newest))
+    listed = list(dict.fromkeys(_best_matches(message, cards) + _used_last(cards)))
     return listed, len(cards) - len(listed)
+
+
+def _used_last(cards: list[AgentCard]) -> list[AgentCard]:
+    """The ``RECENT`` agents whose logs were written to last, latest first.
+
+    By the log file's modification time, which every append updates. An agent without a log counts
+    as oldest, and of two equal times the later in roster.json counts as newer.
+    """
+    logs = get_execution_agent_logs()
+
+    def last_write(place: int) -> tuple[int, int]:
+        version = logs.version(cards[place].name)
+        return (version[1] if version else -1, place)
+
+    latest = sorted(range(len(cards)), key=last_write, reverse=True)[:RECENT]
+    return [cards[place] for place in latest]
 
 
 def search_cards(query: str) -> list[AgentCard]:
