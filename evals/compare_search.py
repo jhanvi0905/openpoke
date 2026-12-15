@@ -31,7 +31,7 @@ from evals.roster_gen import EVALS_DIR, GATES, QUERIES, QUERIES_PATH, make_world
 from server.services.execution import agent_search, log_store, roster  # noqa: E402
 from server.services.execution.log_store import agent_slug  # noqa: E402
 
-METHODS = ["bm25", "embedding", "hybrid"]
+METHODS = list(agent_search.SEARCH_METHODS)
 SIZES = GATES["live"]["agents"]
 SEEDS = [1, 2, 3]  # the worlds of the live runs: repeat r uses seed r
 PASS_SIZE = 1000

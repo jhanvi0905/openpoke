@@ -7,9 +7,9 @@ import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal, NamedTuple
+from typing import NamedTuple
 
-from ...config import get_settings
+from ...config import SEARCH_METHODS, SearchMethod, get_settings
 from ...logging_config import logger
 from .log_store import agent_slug, get_execution_agent_logs
 from .roster import get_agent_roster
@@ -20,7 +20,7 @@ RRF_K = 60  # reciprocal rank fusion: the usual constant, so one list's top plac
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 RETRY_AFTER = 600  # seconds before a model that could not load is tried again
 
-Method = Literal["bm25", "embedding", "hybrid"]
+Method = SearchMethod
 Embedder = Callable[[list[str]], Sequence[Sequence[float]]]
 
 
@@ -142,7 +142,7 @@ def _best_matches(query: str, cards: list[AgentCard]) -> tuple[list[AgentCard], 
     The model is optional, so if it cannot load or fails, BM25 ranks instead and the turn goes on.
     Any other error is a bug, and is raised.
     """
-    method: Method = get_settings().router_search  # type: ignore[assignment]
+    method = get_settings().router_search
     if method != "bm25":
         try:
             return rank_cards(query, cards, method)[:RELEVANT], method

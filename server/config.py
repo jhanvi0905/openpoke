@@ -3,7 +3,7 @@
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional, get_args
 
 from pydantic import BaseModel, Field
 
@@ -57,13 +57,18 @@ def _router_roster() -> str:
     return value
 
 
-def _router_search() -> str:
-    """How agents are ranked for a message or a search: by words, by meaning, or both (see ADR 3)."""
+# How agents are ranked for a message or a search: by words, by meaning, or both (see ADR 3).
+SearchMethod = Literal["bm25", "embedding", "hybrid"]
+SEARCH_METHODS: tuple[SearchMethod, ...] = get_args(SearchMethod)
+
+
+def _router_search() -> SearchMethod:
     value = (os.getenv("ROUTER_SEARCH") or "bm25").strip().lower()
-    if value not in {"bm25", "embedding", "hybrid"}:
-        logger.warning(f"Unknown ROUTER_SEARCH '{value}'; using 'bm25'")
-        return "bm25"
-    return value
+    for method in SEARCH_METHODS:
+        if value == method:
+            return method
+    logger.warning(f"Unknown ROUTER_SEARCH '{value}'; using 'bm25'")
+    return "bm25"
 
 
 _INTERACTION_MODEL = os.getenv("OPENPOKE_INTERACTION_MODEL") or "anthropic/claude-sonnet-4"
@@ -104,7 +109,7 @@ class Settings(BaseModel):
     # What the interaction agent sees of the agent roster: "full" or "shortlist"
     router_roster: str = Field(default=_router_roster())
     # How the short list's matches and search_agents rank agents: "bm25", "embedding" or "hybrid"
-    router_search: str = Field(default=_router_search())
+    router_search: SearchMethod = Field(default=_router_search())
 
     # HTTP behaviour
     cors_allow_origins_raw: str = Field(default=os.getenv("OPENPOKE_CORS_ALLOW_ORIGINS", "*"))
