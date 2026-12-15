@@ -6,7 +6,7 @@ import re
 import threading
 from html import escape, unescape
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 from ...config import DATA_DIR
 from ...logging_config import logger
@@ -34,6 +34,14 @@ def _encode_payload(payload: str) -> str:
 def _decode_payload(payload: str) -> str:
     """Decode payload from storage."""
     return unescape(payload).replace("\\n", "\n")
+
+
+class LogVersion(NamedTuple):
+    """Identifies the content of an agent's log: it changes whenever the log is written to."""
+
+    path: str
+    modified_ns: int
+    size: int
 
 
 _ATTR_PATTERN = re.compile(r"(\w+)\s*=\s*\"([^\"]*)\"")
@@ -66,14 +74,14 @@ class ExecutionAgentLogStore:
         """Get log file path for an agent."""
         return self._base_dir / f"{agent_slug(agent_name)}.log"
 
-    def version(self, agent_name: str) -> Optional[Tuple[str, int, int]]:
+    def version(self, agent_name: str) -> Optional[LogVersion]:
         """Identifies the current content of an agent's log, or None without a log."""
         path = self._log_path(agent_name)
         try:
             stat = path.stat()
         except OSError:
             return None
-        return str(path), stat.st_mtime_ns, stat.st_size
+        return LogVersion(str(path), stat.st_mtime_ns, stat.st_size)
 
     def _append(self, agent_name: str, tag: str, payload: str) -> None:
         """Append an entry with the given tag."""

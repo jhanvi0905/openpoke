@@ -299,3 +299,11 @@ def test_an_older_agent_used_just_now_is_among_the_recent_agents(agents, shortli
     *listed, note = shown("???")
     assert [re.search(r'name="(\w)"', line).group(1) for line in listed] == list("agfed")
     assert note.startswith("2 more agents are not shown.")
+
+
+def test_a_logs_version_names_its_parts(agents):
+    agents(("Alpha", "Book the dentist.", "Booked."))
+    version = get_execution_agent_logs().version("Alpha")
+    stat = Path(version.path).stat()
+    assert (version.modified_ns, version.size) == (stat.st_mtime_ns, stat.st_size)
+    assert get_execution_agent_logs().version("Nobody") is None

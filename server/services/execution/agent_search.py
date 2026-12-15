@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from ...config import SEARCH_METHODS, SearchMethod, get_settings
 from ...logging_config import logger
-from .log_store import agent_slug, get_execution_agent_logs
+from .log_store import LogVersion, agent_slug, get_execution_agent_logs
 from .roster import get_agent_roster
 
 RELEVANT = 5  # best matches for the current message, and the size of a search result
@@ -65,7 +65,7 @@ def _used_last(cards: list[AgentCard]) -> list[AgentCard]:
 
     def last_write(place: int) -> tuple[int, int]:
         version = logs.version(cards[place].name)
-        return (version[1] if version else -1, place)
+        return (version.modified_ns if version else -1, place)
 
     latest = sorted(range(len(cards)), key=last_write, reverse=True)[:RECENT]
     return [cards[place] for place in latest]
@@ -87,7 +87,7 @@ def _load_cards() -> list[AgentCard]:
 
 @dataclass
 class _Cached:
-    version: tuple[str, int, int] | None  # the log's, when the card was read; None: no log
+    version: LogVersion | None  # the log's, when the card was read; None: no log
     card: AgentCard
     vector: Sequence[float] | None = None  # the card's text embedded, once a ranking by meaning needs it
     embedder: Embedder | None = None  # what made the vector: the model, or a stub in tests

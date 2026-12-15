@@ -41,7 +41,7 @@ def route(exporter, no_execution, monkeypatch):  # noqa: F811
         get_agent_roster().add_agent(name)
     get_execution_agent_logs().record_request("Dentist", "Book the secret root canal.")
     get_execution_agent_logs().record_agent_response("Dentist", "Booked for a private Monday.")
-    logs = Path(get_execution_agent_logs().version("Dentist")[0]).parent
+    logs = Path(get_execution_agent_logs().version("Dentist").path).parent
     for name in reversed(NEWEST):  # written to after Dentist, with nothing to show
         (logs / f"{agent_slug(name)}.log").touch()
 
