@@ -82,19 +82,30 @@ def _load_cards() -> list[AgentCard]:
     return [_load_card(name) for name in names.values()]
 
 
-# Reading 1,000 long logs takes over a second, so each card is kept until its log changes.
-_card_cache: dict[str, tuple[tuple[str, int, int], AgentCard]] = {}
+@dataclass
+class _Cached:
+    version: tuple[str, int, int] | None  # the log's, when the card was read; None: no log
+    card: AgentCard
+    vector: Sequence[float] | None = None  # the card's text embedded, once a ranking by meaning needs it
+    embedder: Embedder | None = None  # what made the vector: the model, or a stub in tests
+
+
+# Reading 1,000 long logs takes over a second, and embedding 1,000 cards longer, so each card and its
+# vector are kept until its log changes. One entry per agent, by slug, as the logs are.
+_card_cache: dict[str, _Cached] = {}
 
 
 def _load_card(name: str) -> AgentCard:
     logs = get_execution_agent_logs()
     version = logs.version(name)  # before reading, so a log that grows meanwhile is read again next time
+    slug = agent_slug(name)
+    cached = _card_cache.get(slug)
+    if cached and cached.version == version and cached.card.name == name:
+        return cached.card
     if version is None:
-        return AgentCard(name)
-    path = version[0]
-    cached = _card_cache.get(path)
-    if cached and cached[0] == version and cached[1].name == name:
-        return cached[1]
+        card = AgentCard(name)
+        _card_cache[slug] = _Cached(version, card)
+        return card
 
     entries = list(logs.iter_entries(name))
     requests = [payload for tag, _, payload in entries if tag == "agent_request"]
@@ -105,7 +116,7 @@ def _load_card(name: str) -> AgentCard:
         status=_first_sentence(replies[-1]) if replies else "",
     )
     if entries:  # a failed read also gives no entries, and must be tried again
-        _card_cache[path] = version, card
+        _card_cache[slug] = _Cached(version, card)
     return card
 
 
@@ -198,9 +209,27 @@ def _embedding_order(query: str, cards: list[AgentCard], embed: Embedder) -> lis
     """Rank every card by the cosine similarity of its text to the query."""
     if not cards:
         return []
-    query_vector, *card_vectors = embed([query] + [_card_text(card) for card in cards])
+    [query_vector] = embed([query])  # never kept: it is the user's message, or a search for it
+    card_vectors = _card_vectors(cards, embed)
     similarity = [_cosine(query_vector, vector) for vector in card_vectors]
     return sorted(range(len(cards)), key=lambda i: -similarity[i])
+
+
+def _card_vectors(cards: list[AgentCard], embed: Embedder) -> list[Sequence[float]]:
+    """Each card's text embedded: from the card cache when ``embed`` made it for this very card, else now."""
+    found: dict[int, Sequence[float]] = {}
+    for i, card in enumerate(cards):
+        cached = _card_cache.get(agent_slug(card.name))
+        if cached and cached.card == card and cached.embedder is embed and cached.vector is not None:
+            found[i] = cached.vector
+    missing = [i for i in range(len(cards)) if i not in found]
+    if missing:
+        for i, vector in zip(missing, embed([_card_text(cards[i]) for i in missing])):
+            found[i] = vector
+            cached = _card_cache.get(agent_slug(cards[i].name))
+            if cached and cached.card == cards[i]:
+                cached.vector, cached.embedder = vector, embed
+    return [found[i] for i in range(len(cards))]
 
 
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
@@ -237,13 +266,9 @@ def _model_embedder() -> Embedder:
         except Exception as exc:
             _model_error = exc
             raise
-        vectors: dict[str, list[float]] = {}  # a text always gets the same vector, so each is embedded once
 
         def embed(texts: list[str]) -> list[list[float]]:
-            missing = list(dict.fromkeys(text for text in texts if text not in vectors))
-            for text, vector in zip(missing, model.embed(missing)):
-                vectors[text] = vector.tolist()
-            return [vectors[text] for text in texts]
+            return [vector.tolist() for vector in model.embed(texts)]
 
         _model = embed
     return _model

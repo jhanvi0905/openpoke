@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from server.config import get_settings
+from server.services.execution import get_execution_agent_logs
 from server.services.execution import agent_search
 from test_router_roster import agents, shortlist, shown, turn  # noqa: F401
 from test_routing_trace import message, route  # noqa: F401
@@ -176,3 +177,43 @@ def test_ranking_by_meaning_runs_off_the_event_loop(route, search):  # noqa: F81
     route("shortlist", [searching("dentist")], [message("Dentist")])
 
     assert len(on_loop) >= 2 and not any(on_loop)  # the short list, then the search
+
+
+class FakeModel:
+    """Stands in for fastembed's TextEmbedding, and keeps every text it is asked to embed."""
+
+    seen: list[str] = []
+
+    def __init__(self, name):
+        pass
+
+    def embed(self, texts):
+        texts = list(texts)
+        FakeModel.seen.extend(texts)
+        return [types.SimpleNamespace(tolist=lambda: [1.0, 0.0]) for _ in texts]
+
+
+@pytest.fixture()
+def fake_model(monkeypatch, no_model):
+    monkeypatch.setitem(sys.modules, "fastembed", types.SimpleNamespace(TextEmbedding=FakeModel))
+    monkeypatch.setattr(FakeModel, "seen", [])
+    return FakeModel.seen
+
+
+def test_each_card_is_embedded_once_until_its_log_changes_and_each_message_every_time(
+        agents, shortlist, search, fake_model):  # noqa: F811
+    agents(WEEKEND, ("Budget", "Send the budget.", "Sent."))
+    search("embedding")
+
+    shown("Sunday is better")
+    shown("Sunday is better")
+    assert sorted(fake_model) == sorted([
+        "Sunday is better", "Sunday is better",  # a message is never kept
+        "Reply to Nital's weekend email saying Saturday works. Sent. Nital weekend plans",
+        "Send the budget. Sent. Budget",
+    ])
+
+    fake_model.clear()
+    get_execution_agent_logs().record_agent_response("Budget", "Paid.")
+    shown("Sunday is better")
+    assert sorted(fake_model) == ["Send the budget. Paid. Budget", "Sunday is better"]
