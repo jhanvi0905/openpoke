@@ -1,10 +1,17 @@
 # evals/gates.yaml (committed in tag `baseline`, before any result)
+# Amended 2026-12-15 for issue #14: the live targets are those of issue #6, set before the experiments ran.
+# The old live limit of 10 listed agents was dropped: T2's rendered_max below already sets it.
 K: {relevant: 5, recent: 5}
 queries: evals/routing_queries.yaml   # 20 old-owner (half paraphrased) + 3-5 no-owner
 deterministic:   # baseline fails on size; fix must pass
   T1: {growth_ratio_n50_over_n5_max: 1.05, current_request_duplicated: false}
   T2: {recall_at_10_min: 0.90, rendered_max: 10, list_tokens_at_1000_max_ratio_vs_baseline: 0.10, edited_agent_found: true, variants_to_entries: 1, legacy_and_duplicate_rosters_load: true}
   sprawl: {entries_equal_distinct_slugs: true, logs_equal_entries: true}
-live:            # T5, 100 and 1000 agents, 3 repeats per arm
-  T5: {accuracy: ">= baseline", duplicate_rate: "<= baseline", active_agents_max: 10}
+live:            # every experiment in evals/experiments; the minimum and duplicates apply at each size
+  agents: [100, 1000]
+  repeats: 3
+  existing_right_min: 58      # of 60: 20 existing tasks x 3 repeats
+  duplicates_max: 0
+  look_alikes: [N01, N02]     # new tasks that look like an existing agent's
+  look_alikes_wrong_max: 2    # of 12: both sizes together
 report_only: [router_prompt_tokens, execution_prompt_tokens]
