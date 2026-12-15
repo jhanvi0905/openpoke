@@ -18,7 +18,15 @@ EVALS_DIR = Path(__file__).resolve().parent
 GATES = yaml.safe_load((EVALS_DIR / "gates.yaml").read_text(encoding="utf-8"))
 LIVE = GATES["live"]
 MAIN_QUERIES = Path(GATES["queries"]).stem
-LOOK_ALIKES = "/".join(LIVE["look_alikes"])
+
+
+def look_alikes(queries: str) -> list[str]:
+    """The new tasks of a request file that look like an existing agent's, as gates.yaml lists them."""
+    return LIVE["look_alikes"].get(queries, [])
+
+
+def look_alike_label(queries: str) -> str:
+    return "/".join(look_alikes(queries))
 
 
 def main(path: Path = RESULTS_DIR) -> None:
@@ -48,11 +56,11 @@ def print_queries(name: str, queries: str, rows: list[dict]) -> None:
         print(f"{name:<13} {size:>4} agents"
               f"  existing tasks right {c['right']}/{c['existing']}"
               f"  duplicates {c['duplicates']:>2}"
-              f"  {LOOK_ALIKES} wrong {c['wrong']}/{c['look_alikes']}"
+              f"  {look_alike_label(queries)} wrong {c['wrong']}/{c['look_alikes']}"
               f"  errors {c['errors']}"
               f"  model calls {c['calls']}"
               f"  median first prompt {c['first_prompt_tokens']}, all prompts {c['input_tokens']}")
-    print(f"{name} targets: {judge(counts, *expected)}")
+    print(f"{name} targets: {judge(counts, queries, *expected)}")
     why = Counter(filter(None, map(why_duplicated, rows)))
     if why and any(map(searched, rows)):  # without a search tool there is only one reason
         print(f"{name} duplicates: " + ", ".join(f"{number} {reason}" for reason, number in sorted(
@@ -71,20 +79,20 @@ def load_expected(queries: str) -> tuple[int, int] | None:
         return None
     asked = yaml.safe_load(path.read_text(encoding="utf-8"))["queries"]
     existing = sum(bool(query["owner"]) for query in asked) * LIVE["repeats"]
-    look_alikes = sum(query["id"] in LIVE["look_alikes"] for query in asked) * LIVE["repeats"] * len(LIVE["agents"])
-    return (existing, look_alikes) if existing else None
+    look_alike_runs = sum(query["id"] in look_alikes(queries) for query in asked) * LIVE["repeats"] * len(LIVE["agents"])
+    return (existing, look_alike_runs) if existing else None
 
 
 def count(rows: list[dict]) -> dict:
     """Errored rows only count as errors: never as right, wrong or a duplicate."""
     answered = [row for row in rows if row["outcome"] != "error"]
     existing = [row for row in answered if row["owner"]]
-    look_alikes = [row for row in answered if row["id"] in LIVE["look_alikes"]]
+    look_alike_rows = [row for row in answered if row["id"] in look_alikes(row["queries"])]
     return {
         "requests": len(rows), "errors": len(rows) - len(answered),
         "right": sum(row["outcome"] == "correct" for row in existing), "existing": len(existing),
         "duplicates": sum(row["outcome"] == "duplicate" for row in existing),
-        "wrong": sum(row["outcome"] != "correct" for row in look_alikes), "look_alikes": len(look_alikes),
+        "wrong": sum(row["outcome"] != "correct" for row in look_alike_rows), "look_alikes": len(look_alike_rows),
         "calls": f"{mean(int(row['calls']) for row in answered):.1f}" if answered else "n/a",
         "first_prompt_tokens": median_tokens(answered, "first_prompt_tokens"),
         "input_tokens": median_tokens(answered, "input_tokens"),
@@ -105,7 +113,7 @@ def verdict(bad: int, allowed: int, unanswered: int) -> str:
     return "met" if bad + unanswered <= allowed else "open"
 
 
-def judge(counts: dict[int, dict], existing: int, look_alikes: int) -> str:
+def judge(counts: dict[int, dict], queries: str, existing: int, look_alike_runs: int) -> str:
     def each_size(bad, allowed: int) -> str:
         return ", ".join(f"{size} {verdict(bad(counts[size]), allowed, existing - counts[size]['existing'])}"
                          for size in LIVE["agents"])
@@ -114,9 +122,9 @@ def judge(counts: dict[int, dict], existing: int, look_alikes: int) -> str:
     duplicates = each_size(lambda c: c["duplicates"], LIVE["duplicates_max"])
     judged = [counts[size] for size in LIVE["agents"]]
     wrong = verdict(sum(c["wrong"] for c in judged), LIVE["look_alikes_wrong_max"],
-                    look_alikes - sum(c["look_alikes"] for c in judged))
+                    look_alike_runs - sum(c["look_alikes"] for c in judged))
     return (f"right >= {LIVE['existing_right_min']}: {right}; duplicates <= {LIVE['duplicates_max']}: {duplicates}; "
-            f"{LOOK_ALIKES} wrong <= {LIVE['look_alikes_wrong_max']}: {wrong}")
+            f"{look_alike_label(queries)} wrong <= {LIVE['look_alikes_wrong_max']}: {wrong}")
 
 
 REASONS = ["right agent in the list", "right agent found by search", "right agent not found by search", "never searched"]

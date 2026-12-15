@@ -7,6 +7,7 @@ These test which agent the router picks for a request (the live routing test, T5
 | How to run, practise, or repeat one errored request | `python -m evals.run --help` |
 | Results against the targets, no API key needed | `python -m evals.report` |
 | Targets, agent sizes and repeats | [gates.yaml](gates.yaml) |
+| The requests: the 24 every design used, 2 held out from spec #6, and 24 unseen ones for the next experiment (`--queries`) | [routing_queries.yaml](routing_queries.yaml), [held_out_queries.yaml](held_out_queries.yaml), [unseen_requests.yaml](unseen_requests.yaml) |
 | What each experiment changes | [experiments/](experiments) |
 | Every answer the router gave | [results/](results), one file per experiment |
 | What was decided, and why | [docs/adr/](../docs/adr) |

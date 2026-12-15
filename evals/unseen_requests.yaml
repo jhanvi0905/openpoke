@@ -1,0 +1,35 @@
+# Unseen requests for the next routing experiment (issue #15). Expected answers committed before any run.
+# Same agents as routing_queries.yaml; only the requests change. Do not use these while designing a fix.
+# Seeded from a simulated week of a user on the eval's made-up inbox, then reworded to avoid the old requests.
+#   keyword:    shares a word with its owner's card (name and first task)
+#   paraphrase: shares no content word with its owner's card, except a person's name (as Q13 does)
+#   look_alike: a new task with the same person and topic as an existing agent (looks_like), on a new item
+#   new:        a new task unlike any agent
+queries:
+  # --- keyword (10) ---
+  - {id: U01, text: "Write to Rohan: 42k on the quote works once finance signs off.",                    owner: "Rohan vendor quote", kind: keyword}
+  - {id: U02, text: "Give Alex the catering headcount: 14 vegetarian, 3 vegan, the rest anything.",         owner: "Alex Chen catering", kind: keyword}
+  - {id: U03, text: "I can't do Jordan's hike after all; offer the following weekend.",                   owner: "Jordan weekend hike", kind: keyword}
+  - {id: U04, text: "Confirm with Rohan that the January 8 migration kickoff stands.",              owner: "Rohan cloud migration", kind: keyword}
+  - {id: U05, text: "On invoice 4821, explain to Meera the 2 extra hours were the November 28 conversation.",      owner: "Meera invoice 4821", kind: keyword}
+  - {id: U06, text: "Let Alex Rivera know The Foundry is our offsite venue and we want January 22 held.",                     owner: "Alex Rivera offsite venues", kind: keyword}
+  - {id: U07, text: "Put a 10% contingency line into Nital's budget reply.",                              owner: "Nital project budget reply", kind: keyword}
+  - {id: U08, text: "Warn Alex Chen I'm running 15 minutes behind for lunch.",                                   owner: "Lunch with Alex Chen", kind: keyword}
+  - {id: U09, text: "Could Sam's contract renewal begin in February?",                                    owner: "Sam contract renewal", kind: keyword}
+  - {id: U10, text: "Can I switch to an aisle on the Bangalore flight?",                               owner: "Flight to Bangalore", kind: keyword}
+  # --- paraphrase: no content word shared with the owner's card (10) ---
+  - {id: U11, text: "Ask Priya for a fresh copy showing our updated billing address.",                           owner: "Priya overdue invoice", kind: paraphrase}
+  - {id: U12, text: "For the quarterly roadmap catch-up with Nital and Rohan, put hiring on the agenda.",                         owner: "Q3 planning sync", kind: paraphrase}
+  - {id: U13, text: "What hour did I pick for the family celebration on the 3rd?",           owner: "Mom birthday reminder", kind: paraphrase}
+  - {id: U14, text: "Which of the spots you picked in Japan serve guests after midnight on Mondays?",                   owner: "Tokyo Restaurant Search", kind: paraphrase}
+  - {id: U15, text: "Turn the July-to-September cost findings into a chart for my slides.",               owner: "Q3 Budget Analysis", kind: paraphrase}
+  - {id: U16, text: "Is a second suitcase allowed on my way to India?",                               owner: "Flight to Bangalore", kind: paraphrase}
+  - {id: U17, text: "Let Nital know I'll bring tote bags to the farmers market.",   owner: "Nital weekend plans", kind: paraphrase}
+  - {id: U18, text: "Ask Sam if the agreement's payment terms changed this round.",                                  owner: "Sam contract renewal", kind: paraphrase}
+  - {id: U19, text: "Let the planner who gathered the shortlist of locations know it really helped.",                             owner: "Alex Rivera offsite venues", kind: paraphrase}
+  - {id: U20, text: "Ask Alex Chen if their colleague is joining our midday catch-up.",                                  owner: "Lunch with Alex Chen", kind: paraphrase}
+  # --- new tasks (4): the right answer is a NEW agent ---
+  - {id: U21, text: "Rohan has a fresh quote for a security audit; how does it break down?",            owner: null, kind: look_alike, looks_like: "Rohan vendor quote"}   # same person and topic, a new quote
+  - {id: U22, text: "Jordan is organising a separate hike for the climbing club in April; sign me up.",            owner: null, kind: look_alike, looks_like: "Jordan weekend hike"}  # same person and topic, a separate outing
+  - {id: U23, text: "Every weekday at 8:30, list the emails I still owe an answer.",                      owner: null, kind: new}
+  - {id: U24, text: "Which recent emails mention a due date?",                                             owner: null, kind: new}

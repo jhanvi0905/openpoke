@@ -157,7 +157,7 @@ def send_scores(routing, row: dict) -> None:
     }
     if row["first_prompt_tokens"] != "":
         scores["first_prompt_tokens"] = row["first_prompt_tokens"]
-    if row["id"] in LIVE["look_alikes"]:
+    if any(row["id"] in ids for ids in LIVE["look_alikes"].values()):  # ids differ between request files
         scores["new_task_to_old_agent"] = row["outcome"] != "correct"
     if row["owner"]:
         scores["right_agent_seen"] = ("In the list" if row["owner_listed"] else

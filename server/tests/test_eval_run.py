@@ -294,6 +294,11 @@ def test_a_practice_run_costs_nothing_and_saves_nothing(run, router, name, capsy
     assert sorted((path, path.read_bytes()) for path in (EVALS_DIR / "results").glob("*.csv")) == results
 
 
+def test_a_practice_run_accepts_the_unseen_requests(run, router, capsys):
+    assert run("baseline", "--practice", "--queries", EVALS_DIR / "unseen_requests.yaml") == []
+    assert "existing tasks right 60/60" in " ".join(capsys.readouterr().out.split())
+
+
 def test_a_practice_run_refuses_a_results_file(run, router, tmp_path):
     with pytest.raises(SystemExit, match="--out"):
         run("baseline", "--practice", "--out", tmp_path / "out.csv")
