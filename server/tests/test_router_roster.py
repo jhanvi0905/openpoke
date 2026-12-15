@@ -72,15 +72,17 @@ def test_the_setting_comes_from_the_environment(value, mode, warned):
     assert ("ROUTER_ROSTER" in done.stderr) == warned
 
 
-def test_the_list_holds_the_best_matches_then_the_newest_agents(agents, shortlist):
-    """Four agents match, two of them among the five newest, and neither is repeated."""
-    agents(
+def test_the_list_holds_the_best_matches_then_the_agents_used_last(agents, shortlist):
+    """Four agents match, two of them among the five used last, and neither is repeated."""
+    directory = agents(
         ("Alpha", "Book the dentist. Then tell me.", "Booked for Monday. All set."),
         ("Beta", "Call the dentist dentist dentist.", "Done."),
         *[(f"Other {i}", "Water the plants.", "Done.") for i in range(6)],
         ("Dentist bill", "Pay the dentist.", "Paid."),
         "New 1", "New 2", "New 3", "Dentist forms",
     )
+    for name in ("new-1", "new-2", "new-3", "dentist-forms"):  # written to last, with nothing to show
+        (directory / f"{name}.log").touch()
 
     lines = shown("dentist")
 
@@ -284,3 +286,16 @@ def test_the_full_list_has_no_search(agents, full, turn):
     agents("Dentist")
     _, [result] = turn("hi", '{"query": "dentist"}')
     assert result["error"] == {"error": "Unknown tool: search_agents"}
+
+
+def test_an_older_agent_used_just_now_is_among_the_recent_agents(agents, shortlist):
+    """Recent means the log was written to last, not that the agent was created last (#21)."""
+    directory = agents(*[(name, f"Task {name}.", "Done.") for name in "abcdefg"])
+    for hour, name in enumerate("abcdefg"):  # an hour apart, oldest first, all in the past
+        os.utime(directory / f"{name}.log", (3600 * hour, 3600 * hour))
+
+    get_execution_agent_logs().record_request("a", "One more thing.")
+
+    *listed, note = shown("???")
+    assert [re.search(r'name="(\w)"', line).group(1) for line in listed] == list("agfed")
+    assert note.startswith("2 more agents are not shown.")

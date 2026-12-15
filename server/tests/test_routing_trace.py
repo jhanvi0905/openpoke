@@ -3,6 +3,7 @@
 import asyncio
 import json
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from langfuse import LangfuseAgent, LangfuseGeneration, LangfuseTool
@@ -13,9 +14,10 @@ from server.config import get_settings
 from server.openrouter_client import client as llm_client
 from server.services.conversation import get_conversation_log
 from server.services.execution import get_agent_roster, get_execution_agent_logs
+from server.services.execution.log_store import agent_slug
 from test_tracing import _all_exported, _by_name, _drain, _meta, exporter  # noqa: F401
 
-# Oldest first. "hi" matches nobody, so the short list is the five newest and leaves "Dentist" out.
+# Oldest first. "hi" matches nobody, so the short list is the five used last and leaves "Dentist" out.
 NEWEST = ["Agent 5", "Agent 4", "Agent 3", "Agent 2", "Agent 1"]
 AGENTS = ["Dentist", *reversed(NEWEST)]
 
@@ -39,6 +41,9 @@ def route(exporter, no_execution, monkeypatch):  # noqa: F811
         get_agent_roster().add_agent(name)
     get_execution_agent_logs().record_request("Dentist", "Book the secret root canal.")
     get_execution_agent_logs().record_agent_response("Dentist", "Booked for a private Monday.")
+    logs = Path(get_execution_agent_logs().version("Dentist")[0]).parent
+    for name in reversed(NEWEST):  # written to after Dentist, with nothing to show
+        (logs / f"{agent_slug(name)}.log").touch()
 
     def run(mode, *replies, succeeds=True):
         left = list(replies)
