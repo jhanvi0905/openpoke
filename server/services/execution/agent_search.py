@@ -138,25 +138,30 @@ def _best_matches(query: str, cards: list[AgentCard]) -> tuple[list[AgentCard], 
     """The ``RELEVANT`` best, ranked as ROUTER_SEARCH says, and the method used.
 
     The model is optional, so if it cannot load or fails, BM25 ranks instead and the turn goes on.
+    Any other error is a bug, and is raised.
     """
     method: Method = get_settings().router_search  # type: ignore[assignment]
     if method != "bm25":
         try:
             return rank_cards(query, cards, method)[:RELEVANT], method
-        except Exception as exc:
-            _warn_once(f"ROUTER_SEARCH={method} failed, so agents are ranked by BM25 instead: {exc!r}")
+        except MODEL_ERRORS as exc:
+            reason = exc.__cause__ or exc
+            _warn_once(reason, f"ROUTER_SEARCH={method} failed, so agents are ranked by BM25 instead: {reason!r}")
     return rank_cards(query, cards, "bm25")[:RELEVANT], "bm25"
 
 
-_warned = False
+_warned: set[tuple[type, str]] = set()
+_warned_lock = threading.Lock()
 
 
-def _warn_once(text: str) -> None:
-    """Once per process, so a missing model does not fill the log every turn."""
-    global _warned
-    if not _warned:
-        _warned = True
-        logger.warning(text)
+def _warn_once(reason: BaseException, text: str) -> None:
+    """Once per distinct error, so a missing model does not fill the log every turn, but a new failure shows."""
+    with _warned_lock:
+        key = (type(reason), str(reason))
+        if key in _warned:
+            return
+        _warned.add(key)
+    logger.warning(text)
 
 
 def rank_cards(query: str, cards: list[AgentCard], method: Method, embed: Embedder | None = None) -> list[AgentCard]:
@@ -254,6 +259,14 @@ def _fused(orders: list[list[int]]) -> list[int]:
     return sorted(sorted(scores), key=lambda i: -scores[i])
 
 
+class EmbeddingUnavailable(RuntimeError):
+    """The embedding model could not load, or could not embed: fastembed and onnxruntime raise many kinds."""
+
+
+# What the model failing looks like, and all that falls back to BM25: a missing package, a missing or
+# broken download, the runtime failing, or the remembered load error.
+MODEL_ERRORS = (ImportError, OSError, RuntimeError)
+
 _model: Embedder | None = None
 _model_error: Exception | None = None  # why the model could not load; it is not tried again until a restart
 _model_lock = threading.Lock()  # so turns at the same time load the model once
@@ -274,11 +287,15 @@ def _model_embedder() -> Embedder:
 
                 model = TextEmbedding(EMBEDDING_MODEL)
             except Exception as exc:
-                _model_error = exc
-                raise
+                _model_error = EmbeddingUnavailable(f"could not load {EMBEDDING_MODEL}: {exc!r}")
+                _model_error.__cause__ = exc
+                raise _model_error
 
             def embed(texts: list[str]) -> list[list[float]]:
-                return [vector.tolist() for vector in model.embed(texts)]
+                try:
+                    return [vector.tolist() for vector in model.embed(texts)]
+                except Exception as exc:
+                    raise EmbeddingUnavailable(repr(exc)) from exc
 
             _model = embed
         return _model

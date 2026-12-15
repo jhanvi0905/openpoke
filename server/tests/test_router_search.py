@@ -104,7 +104,7 @@ def no_model(monkeypatch):
     monkeypatch.setitem(sys.modules, "fastembed", None)
     monkeypatch.setattr(agent_search, "_model", None)
     monkeypatch.setattr(agent_search, "_model_error", None)
-    monkeypatch.setattr(agent_search, "_warned", False)
+    monkeypatch.setattr(agent_search, "_warned", set())
 
 
 def failing_embedder(texts):
@@ -245,3 +245,38 @@ def test_turns_at_the_same_time_load_the_model_once(agents, search, no_model, mo
 
     assert loads == [agent_search.EMBEDDING_MODEL]
     assert methods == ["embedding"] * 4
+
+
+def test_a_mistake_in_the_ranking_is_not_hidden_by_the_fall_back(agents, search):  # noqa: F811
+    """Only the model failing falls back to BM25; a bug in the code around it must still fail the turn."""
+    agents(WEEKEND, "Budget")
+
+    def wrong_shape(texts):
+        raise ValueError("vectors of different lengths")
+
+    search("embedding", wrong_shape)
+
+    with pytest.raises(ValueError):
+        agent_search.search_cards("Sunday")
+
+
+class OnnxFail(Exception):
+    """Like onnxruntime's errors, which are not RuntimeErrors."""
+
+
+def test_the_model_failing_to_embed_falls_back_and_warns_once_per_error(
+        agents, search, fake_model, monkeypatch, caplog):  # noqa: F811
+    errors = iter(["out of memory", "out of memory", "bad input", "out of memory"])
+
+    def fails(self, texts):
+        raise OnnxFail(next(errors))
+
+    monkeypatch.setattr(FakeModel, "embed", fails)
+    agents(WEEKEND, "Budget")
+    search("embedding")
+
+    methods = [agent_search.search_cards("Sunday").search_method for _ in range(4)]
+
+    assert methods == ["bm25"] * 4
+    warned = [r.getMessage() for r in caplog.records if "ROUTER_SEARCH" in r.getMessage()]
+    assert len(warned) == 2 and "out of memory" in warned[0] and "bad input" in warned[1]
