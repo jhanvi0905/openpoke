@@ -4,6 +4,10 @@ The router must name one listed agent, or choose NEW and say why in one line. Be
 routing decisions most similar to it, at least one reuse and one NEW, taken from the requests already routed
 (their labelled rows are in evals/results). Issue #29.
 
+Result, on the fresh requests: scored the same as embedding_search (1 wrong of 74), but it named 5 of its 16 new
+agents literally "NEW", which the app would reuse. Not adopted: see ADR 4. Do not reuse the rule as it is: it never
+says a new agent needs its own name.
+
 Evidence: picking one candidate or none beats judging each pair (ComEM, about +17 F1); similar past examples
 raised tool-choice accuracy by 18 to 36 points (Anthropic; LangChain).
 """

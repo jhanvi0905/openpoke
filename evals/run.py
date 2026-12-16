@@ -80,6 +80,8 @@ def first_message(experiment: experiments.Experiment, text: str, listing: str) -
     [message] = prepare_message_with_history(text, "", active_agents=listing)
     if experiment.examples:
         before, turn, request = message["content"].rpartition("\n\n<new_user_message>")
+        if not turn:  # the app's message changed shape: fail, rather than put the examples in the wrong place
+            raise ValueError("The router's message has no <new_user_message>, so the examples have nowhere to go.")
         message = {**message, "content": f"{before}\n\n{experiment.examples(text)}{turn}{request}"}
     return [message]
 
