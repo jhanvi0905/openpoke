@@ -1,16 +1,21 @@
 """Compare every experiment with the live targets in gates.yaml. Reads saved files; makes no model calls.
 
     python -m evals.report
+    python -m evals.report --diff <run_a> <run_b>   # the manifest fields that differ; a run_id or an experiment name
 
 A target is "open" while requests without an answer could still decide it.
 """
 
+import argparse
+import json
+import sys
 from collections import Counter
 from pathlib import Path
 from statistics import mean, median
 
 import yaml
 
+from evals import manifest
 from evals.results_file import NOT_RECORDED, RESULTS_DIR, final, load
 
 # Read here, not through roster_gen, which opens the app's data folders.
@@ -38,7 +43,9 @@ def main(path: Path = RESULTS_DIR) -> None:
         ours = [row for row in rows if row["experiment"] == name]
         for queries in sorted({row["queries"] for row in ours}, key=lambda queries: queries != MAIN_QUERIES):
             print_queries(name, queries, [row for row in ours if row["queries"] == queries])
+        print_runs(name, ours)
     print_versions(names, rows)
+    print_models(names, rows)
 
 
 def print_queries(name: str, queries: str, rows: list[dict]) -> None:
@@ -189,6 +196,41 @@ def print_wrong_answers(label: str, rows: list[dict]) -> None:
         for reason in CAUSES if any(c == reason for c, _ in groups)))
 
 
+def print_runs(name: str, rows: list[dict]) -> None:
+    """Each run with its config_version, whose manifest says exactly what the router was sent."""
+    runs = dict.fromkeys((row.get("run_id", NOT_RECORDED), row.get("config_version", NOT_RECORDED)) for row in rows)
+    shown = [NOT_RECORDED if run == NOT_RECORDED else f"{run} (config {version})" for run, version in runs]
+    reconstructed = manifest.MANIFESTS_DIR / "reconstructed" / f"{name}.json"
+    if NOT_RECORDED in shown and reconstructed.exists():
+        shown[shown.index(NOT_RECORDED)] += f"; reconstructed: {reconstructed.relative_to(manifest.REPO_ROOT)}"
+    print(f"{name} runs: " + ", ".join(shown) + "\n")
+
+
+def print_models(names: list[str], rows: list[dict]) -> None:
+    """The model is pinned, but the provider names the one that answered; a different one means another router."""
+    for name in names:
+        other = Counter((row.get("model"), row.get("model_returned")) for row in rows if row["experiment"] == name
+                        and NOT_RECORDED not in (row.get("model"), row.get("model_returned"))
+                        and row.get("model_returned") and row.get("model_returned") != row.get("model"))
+        for (asked, answered), number in sorted(other.items()):
+            print(f"Warning: {name} asked for {asked}, but {number} rows have model_returned {answered}")
+
+
+def print_diff(a: str, b: str) -> None:
+    left, right = (json.loads(manifest.find(name).read_text(encoding="utf-8")) for name in (a, b))
+    print("\n".join(manifest.diff(left, right)) or "The manifests are the same.")
+
+
+def cli(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--diff", nargs=2, metavar=("RUN_A", "RUN_B"), help="the manifest fields that differ")
+    args = parser.parse_args(argv)
+    if args.diff:
+        print_diff(*args.diff)
+    else:
+        main()
+
+
 def print_versions(names: list[str], rows: list[dict]) -> None:
     """Warn when results come from different app versions, because then more than the idea differs."""
     versions = {name: sorted({(row["app_commit"], row["app_prompt"]) for row in rows if row["experiment"] == name})
@@ -206,4 +248,4 @@ def print_versions(names: list[str], rows: list[dict]) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    cli(sys.argv[1:])

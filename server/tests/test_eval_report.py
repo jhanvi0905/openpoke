@@ -198,3 +198,38 @@ def test_the_saved_short_list_wrong_answers_match_the_hand_analysis(saved):
     """Issue #11 found these by hand: four requests cause all 15 wrong answers."""
     assert starting(saved, "short_list causes: ") == (
         "short_list causes: retrieval 8 (Q13 ×2, Q16 ×6); decision 7 (N02 ×6, Q19 ×1)")
+
+
+def test_each_run_is_named_with_its_config_version(report):
+    lines = report(results(run_id="same_item-20261216T090000-abc1234", config_version="111111111111",
+                            model="muse-spark-1.3", model_returned="muse-spark-1.3"))
+    assert "same_item runs: same_item-20261216T090000-abc1234 (config 111111111111)" in lines
+    assert not [line for line in lines if "model_returned" in line]
+
+
+def test_runs_saved_before_manifests_say_so_and_point_to_the_reconstructed_one(saved):
+    assert starting(saved, "short_list runs: ") == (
+        "short_list runs: not recorded; reconstructed: evals/manifests/reconstructed/short_list.json")
+
+
+def test_it_warns_when_the_provider_answered_with_another_model(report):
+    rows = results(model="muse-spark-1.3", model_returned="muse-spark-1.3")
+    rows[3] = {**rows[3], "model_returned": "muse-spark-1.2"}
+    [warning] = [line for line in report(rows) if "model_returned" in line]
+    assert warning == "Warning: same_item asked for muse-spark-1.3, but 1 rows have model_returned muse-spark-1.2"
+
+
+def test_two_manifests_can_be_diffed(tmp_path, capsys, monkeypatch):
+    import json
+
+    from evals import manifest
+
+    monkeypatch.setattr(manifest, "MANIFESTS_DIR", tmp_path)
+    a = {"run": {"run_id": "a"}, "config": {"model": "m", "system_prompt": "x" * 100}, "retrieval": {}}
+    b = {"run": {"run_id": "b"}, "config": {"model": "m", "system_prompt": "y" * 100}, "retrieval": {}}
+    for item in (a, b):
+        (tmp_path / f"{item['run']['run_id']}.json").write_text(json.dumps(item))
+    report_module.cli(["--diff", "a", "b"])
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 2 and out[0].startswith("config.system_prompt: 100 chars, sha256 ")
+    assert out[1] == "run.run_id: a -> b"
