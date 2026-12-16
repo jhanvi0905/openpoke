@@ -32,7 +32,7 @@ def look_alike_label(queries: str) -> str:
 def main(path: Path = RESULTS_DIR) -> None:
     """``path`` is one results file or a folder of them."""
     files = sorted(path.glob("*.csv")) if path.is_dir() else [path]
-    rows = final([row for file in files for row in load(file)])
+    rows = final([{**row, "experiment": label(file, row)} for file in files for row in load(file)])
     names = sorted({row["experiment"] for row in rows})
     for name in names:
         ours = [row for row in rows if row["experiment"] == name]
@@ -41,6 +41,12 @@ def main(path: Path = RESULTS_DIR) -> None:
         print_runs(name, ours)
     print_versions(names, rows)
     print_models(names, rows)
+
+
+def label(file: Path, row: dict) -> str:
+    """A second run of the same requests goes in `<experiment>_<suffix>.csv`, so it is reported beside the first,
+    not hidden behind it."""
+    return file.stem if file.stem.startswith(f"{row['experiment']}_") else row["experiment"]
 
 
 def print_queries(name: str, queries: str, rows: list[dict]) -> None:

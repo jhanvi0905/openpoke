@@ -133,6 +133,19 @@ def test_running_an_answered_request_again_cannot_replace_its_answer(report):
     assert "existing tasks right 59/60 duplicates 1" in starting(lines, "same_item 100 agents")
 
 
+def test_a_rerun_in_its_own_file_is_reported_beside_the_first_run(tmp_path, capsys):
+    query = QUERIES["queries"][0]
+    for name, rows in {"same_item": results(), "same_item_rerun": results({(100, 1, query["id"]): "duplicate"})}.items():
+        with open(tmp_path / f"{name}.csv", "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+    report_module.main(tmp_path)
+    lines = [" ".join(line.split()) for line in capsys.readouterr().out.splitlines()]
+    assert "existing tasks right 60/60 duplicates 0" in starting(lines, "same_item 100 agents")
+    assert "existing tasks right 59/60 duplicates 1" in starting(lines, "same_item_rerun 100 agents")
+
+
 def test_a_run_that_has_only_errors_so_far(report):
     lines = report([row(*REQUESTS[0], "error")])
     assert "existing tasks right 0/0 duplicates 0 N01/N02 wrong 0/0 errors 1" in starting(lines, "same_item 100 agents")
