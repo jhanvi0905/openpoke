@@ -30,9 +30,14 @@ from pathlib import Path
 
 import yaml
 
-MODEL = "muse-spark-1.3"  # pinned, so every experiment uses the same router
+# Pinned, so every experiment uses the same router. Another provider: set all three, e.g. EVAL_MODEL=claude-sonnet-5-5
+# EVAL_BASE_URL=https://api.anthropic.com/v1 EVAL_TEMPERATURE=default (that model rejects any other temperature).
+MODEL = os.getenv("EVAL_MODEL") or "muse-spark-1.3"
+BASE_URL = os.getenv("EVAL_BASE_URL") or "https://api.meta.ai/v1"
+_TEMPERATURE = os.getenv("EVAL_TEMPERATURE") or "0"  # parsed as JSON, so the default stays the integer 0 the results were made with
+TEMPERATURE = None if _TEMPERATURE == "default" else json.loads(_TEMPERATURE)
 WORK_DIR = tempfile.mkdtemp(prefix="openpoke-evals-")
-os.environ.update(OPENPOKE_DATA_DIR=WORK_DIR, OPENROUTER_BASE_URL="https://api.meta.ai/v1")  # before server loads
+os.environ.update(OPENPOKE_DATA_DIR=WORK_DIR, OPENROUTER_BASE_URL=BASE_URL)  # before server loads
 
 from evals import experiments, manifest, report, results_file  # noqa: E402
 from evals.roster_gen import EVALS_DIR, GATES, QUERIES, QUERIES_PATH, make_world  # noqa: E402
@@ -56,7 +61,6 @@ LIVE = GATES["live"]
 MAX_CALLS = InteractionAgentRuntime.MAX_TOOL_ITERATIONS
 ATTEMPTS = 4
 PARALLEL = 4
-TEMPERATURE = 0
 APP_DEFAULTS = {"router_roster": "full", "router_search": "bm25"}  # whatever .env says, an experiment starts from the app before ADR 3, so `baseline` keeps its meaning
 REUSE_LINE = "Don't worry if the agent name is unrelated"  # part of the prompt line that a rule replaces
 
