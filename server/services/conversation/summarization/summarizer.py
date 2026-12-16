@@ -29,7 +29,11 @@ def _collect_entries(log) -> List[LogEntry]:
 
 
 async def _call_openrouter(
-    prompt: SummaryPrompt, model: str, api_key: Optional[str], timeout: float
+    prompt: SummaryPrompt,
+    model: str,
+    api_key: Optional[str],
+    timeout: float,
+    reasoning_effort: Optional[str] = None,
 ) -> str:
     last_error: Exception | None = None
     for attempt in range(2):
@@ -42,6 +46,7 @@ async def _call_openrouter(
                 observation_name="llm.summarizer",
                 prompt_cache_key="summarizer",
                 timeout=timeout,
+                reasoning_effort=reasoning_effort,
             )
             choices = response.get("choices") or []
             if not choices:
@@ -133,6 +138,7 @@ async def summarize_conversation() -> bool:
                 settings.summarizer_model,
                 settings.openrouter_api_key,
                 timeout=settings.summarizer_timeout_seconds,
+                reasoning_effort=settings.summarizer_reasoning_effort,
             )
             span.update(metadata={"summary_tokens_est": estimate_tokens(summary_text or "")})
     summary_body = summary_text if summary_text else state.summary_text

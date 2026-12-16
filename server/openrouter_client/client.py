@@ -69,6 +69,7 @@ async def request_chat_completion(
     prompt_version: Optional[str] = None,
     trace_metadata: Optional[Dict[str, Any]] = None,
     temperature: Optional[float] = None,
+    reasoning_effort: Optional[str] = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     """Request a chat completion and return the raw JSON payload.
@@ -88,6 +89,8 @@ async def request_chat_completion(
     carry the same key (measured: 0 vs ~7.7k cached tokens on a 7.8k prompt).
 
     ``temperature`` is for evals; the app leaves it unset, so the provider's default applies.
+    ``reasoning_effort`` is sent only when given. Check the model first: on some
+    models (e.g. Claude Sonnet 4.5/4.6 via OpenRouter) any effort turns thinking on.
     """
 
     version = prompt_version or (_prompt_version(system) if system else None)
@@ -103,6 +106,7 @@ async def request_chat_completion(
             "tool_count": len(tools or []),
             "prompt_cache_key": prompt_cache_key,
             "prompt_version": version,
+            "reasoning_effort": reasoning_effort,
             **helper_labels.get(),
             **(trace_metadata or {}),
         },
@@ -116,6 +120,7 @@ async def request_chat_completion(
             base_url=base_url,
             prompt_cache_key=prompt_cache_key,
             temperature=temperature,
+            reasoning_effort=reasoning_effort,
             timeout=timeout,
         )
         usage = usage_from_response(response)
@@ -172,6 +177,7 @@ async def _post_chat_completion(
     base_url: str,
     prompt_cache_key: Optional[str] = None,
     temperature: Optional[float] = None,
+    reasoning_effort: Optional[str] = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     """Send the HTTP request and return the raw JSON payload."""
@@ -187,6 +193,8 @@ async def _post_chat_completion(
         payload["prompt_cache_key"] = prompt_cache_key
     if temperature is not None:
         payload["temperature"] = temperature
+    if reasoning_effort:
+        payload["reasoning_effort"] = reasoning_effort
 
     url = f"{base_url.rstrip('/')}/chat/completions"
 

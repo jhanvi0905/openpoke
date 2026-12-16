@@ -8,8 +8,15 @@ import pytest
 from server.openrouter_client import request_chat_completion
 
 
-@pytest.mark.parametrize("options, expected", [({}, {}), ({"temperature": 0}, {"temperature": 0})])
-def test_temperature_is_sent_only_when_given(monkeypatch, options, expected):
+@pytest.mark.parametrize(
+    "options, expected",
+    [
+        ({}, {}),
+        ({"temperature": 0}, {"temperature": 0}),
+        ({"reasoning_effort": "low"}, {"reasoning_effort": "low"}),
+    ],
+)
+def test_optional_settings_are_sent_only_when_given(monkeypatch, options, expected):
     bodies = []
 
     async def post(self, url, *, json, **_):

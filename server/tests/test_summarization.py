@@ -52,6 +52,24 @@ def test_summarizer_uses_its_own_timeout(conversation, monkeypatch):
     assert timeouts == [123.0]
 
 
+@pytest.mark.parametrize("effort", [None, "low"])
+def test_summarizer_sends_its_reasoning_effort(conversation, monkeypatch, effort):
+    log, _ = conversation
+    monkeypatch.setattr(get_settings(), "summarizer_reasoning_effort", effort)
+    efforts: List[Any] = []
+
+    async def llm(*, reasoning_effort: Any, **_: Any):
+        efforts.append(reasoning_effort)
+        return _final("summary")
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    for n in range(3):
+        log.record_user_message(f"message {n}")
+
+    assert asyncio.run(summarize_conversation()) is True
+    assert efforts == [effort]
+
+
 def test_failed_summarization_keeps_the_saved_summary(conversation, monkeypatch):
     log, working_memory = conversation
 
