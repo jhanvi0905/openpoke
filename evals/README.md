@@ -58,7 +58,7 @@ On the original 24, embeddings are at the ceiling (100%), so that set can no lon
 
 ## Error analysis
 
-We read the trace of every wrong answer and sorted it into a failure class. Each class decided the next design. `python -m evals.report` prints every wrong answer with its class and trace link.
+The trace of every wrong answer was read and sorted into a failure class. Each class decided the next design. `python -m evals.report` prints every wrong answer with its class and trace link.
 
 | Stage | Failure class | Example | How often | What it led to |
 |---|---|---|---|---|

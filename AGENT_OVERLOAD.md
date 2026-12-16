@@ -94,9 +94,9 @@ Why the numbers can be trusted:
 - **Paired comparison.** The deciding comparison ran baseline and new design on the same requests.
 - **Evals changed only when they stopped separating designs.** On the original 24, embeddings hit the ceiling (100%), so those requests could not show a better method; the unseen set, with headroom left (92%), took over. The fixed live targets failed the other way: every design missed them, the full list included, so a paired target was added before the fresh run. Each change is dated, and marked as made before or after the run it judged ([how the targets changed](evals/README.md#graders-and-targets)).
 
-The cost we accepted, on the unseen requests at 1,000 agents: 53 of 60 follow-ups reached their owner, against 55 and 56 in the full list's two runs.
+The accepted cost, on the unseen requests at 1,000 agents: 53 of 60 follow-ups reached their owner, against 55 and 56 in the full list's two runs.
 
-## 5. How we decided
+## 5. How each decision was made
 
 **Takeaway:** finding the right agent and choosing it are separate failures, and each step fixed the one the last step exposed. Each row is one step. Its evidence produced the decision, and the decision set up the next row. Full reasoning: [ADRs 1–5](docs/adr).
 
