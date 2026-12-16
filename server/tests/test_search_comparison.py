@@ -2,8 +2,8 @@
 
 import yaml
 
-from evals.compare_search import compare, summary
-from evals.roster_gen import QUERIES
+from evals.compare_search import check, compare, summary
+from evals.roster_gen import EVALS_DIR, QUERIES
 
 
 def by_id(rows: list[dict]) -> dict[str, dict]:
@@ -76,3 +76,13 @@ def test_the_rank_tables_list_the_requests_of_the_queries_file(agent_stores, tmp
     assert "| X01 | Paris museum tickets | 100 | 2 |" in text
     assert "| X02 | Paris museum tickets | 100 | 1 |" in text
     assert "Q12" not in text and "N01" not in text
+
+
+def test_the_check_rejects_u11_and_u17(agent_stores, tmp_path):
+    """Issue #28: "address change" fillers outrank U11's owner, and U17 shares only "Nital" with its owner's history."""
+    unseen = yaml.safe_load((EVALS_DIR / "unseen_requests.yaml").read_text(encoding="utf-8"))
+    problems = "\n".join(check(unseen, sizes=[1000], seeds=[1], methods=["bm25"], work_dir=tmp_path))
+    assert "U11: by bm25, a filler outranks Priya overdue invoice: priya-address-change" in problems
+    assert "U17: shares only a name with Nital weekend plans's history: nital" in problems
+    assert "U01" not in problems
+

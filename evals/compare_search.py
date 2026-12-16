@@ -8,6 +8,12 @@ short list shows (the 5 best matches for the request, then the 5 used last), the
 search the router wrote in a live run, and where the trap agents of look-alike requests rank.
 A queries file without ``owner_agents`` is run in the worlds of routing_queries.yaml.
 
+    python -m evals.compare_search --queries <file.yaml> --check   # reject unfit requests before a paid run
+
+``--check`` writes nothing and fails if any request cannot fairly test routing (issue #28): an agent
+that owns no request ranks above its owner, by BM25 or embeddings, in any world; or the request shares
+nothing with its owner's history but a person's name, so it reads as a new task for that person.
+
 Writes evals/results/search/<queries>.csv (one row per request), <queries>_router.csv (one row per
 router search) and <queries>.md (the summary), replacing earlier copies. They are kept out of
 evals/results itself, where every CSV is a live run's answers.
@@ -26,7 +32,7 @@ if "server" not in sys.modules:  # the app opens its stores on import, so keep t
 
 import yaml  # noqa: E402
 
-from evals.roster_gen import EVALS_DIR, GATES, QUERIES, QUERIES_PATH, make_world  # noqa: E402
+from evals.roster_gen import _OTHERS, _SENDERS, EVALS_DIR, GATES, QUERIES, QUERIES_PATH, make_world  # noqa: E402
 from server.services.execution import agent_search, log_store, roster  # noqa: E402
 from server.services.execution.log_store import agent_slug  # noqa: E402
 
@@ -54,11 +60,7 @@ def compare(queries: dict, sizes=SIZES, seeds=SEEDS, methods=METHODS, embed=None
     traps = {query["id"]: _trap(query) for query in queries["queries"]}
     for n in sizes:
         for seed in seeds:
-            directory = work_dir / f"{n}-{seed}"
-            make_world(n, directory, seed, worlds)
-            roster._agent_roster = roster.AgentRoster(directory / "execution_agents" / "roster.json")
-            log_store._execution_agent_logs = log_store.ExecutionAgentLogStore(directory / "execution_agents")
-            cards = agent_search._load_cards()
+            cards = _world(n, seed, worlds, work_dir)
             in_world = {agent_slug(card.name) for card in cards}
             newest = [agent_slug(card.name) for card in agent_search._used_last(cards)]  # as the short list does
             world = {"agents": n, "seed": seed}
@@ -91,6 +93,15 @@ def compare(queries: dict, sizes=SIZES, seeds=SEEDS, methods=METHODS, embed=None
     return requests, searches
 
 
+def _world(n: int, seed: int, worlds: dict, work_dir: Path) -> list:
+    """Build the world of ``n`` agents for ``seed``, point the app's stores at it, and return its cards."""
+    directory = work_dir / f"{n}-{seed}"
+    make_world(n, directory, seed, worlds)
+    roster._agent_roster = roster.AgentRoster(directory / "execution_agents" / "roster.json")
+    log_store._execution_agent_logs = log_store.ExecutionAgentLogStore(directory / "execution_agents")
+    return agent_search._load_cards()
+
+
 def _ranker(cards, method, embed):
     cache: dict[str, list] = {}
 
@@ -100,6 +111,55 @@ def _ranker(cards, method, embed):
         return cache[text]
 
     return rank
+
+
+def _filler_above(owner: str, ranked: list[str], owners: set[str]) -> str:
+    """The best-ranked agent above the owner that owns no request, or "" if there is none."""
+    slug = agent_slug(owner)
+    above = ranked[: ranked.index(slug)] if slug in ranked else ranked
+    return next((agent for agent in above if agent not in owners), "")
+
+
+CHECK_METHODS = ["bm25", "embedding"]
+PERSON_NAME_WORDS = set(agent_search._words(" ".join(_SENDERS + _OTHERS)))
+FUNCTION_WORDS = set("""a an the and or but if so to of in on at by for from with about as into than then that this these
+those it its is are was were be been do does did can could will would should may might i me my we our us you your
+he she they them their his her what which who when where how any all some not no yes up out ll s""".split())
+
+
+def check(queries: dict, sizes=SIZES, seeds=SEEDS, methods=CHECK_METHODS, embed=None,
+          work_dir: Path | None = None) -> list[str]:
+    """Why each unfit request cannot fairly test routing, one line per reason; empty when all pass."""
+    worlds = queries if "owner_agents" in queries else QUERIES
+    work_dir = Path(work_dir or tempfile.mkdtemp(prefix="openpoke-search-"))
+    owned = [query for query in queries["queries"] if query.get("owner")]
+    owners = {agent_slug(owner["name"]) for owner in worlds["owner_agents"]}
+    outranked = defaultdict(list)
+    for n in sizes:
+        for seed in seeds:
+            cards = _world(n, seed, worlds, work_dir)
+            in_world = {agent_slug(card.name) for card in cards}
+            for method in methods:
+                rank = _ranker(cards, method, embed)
+                for query in owned:
+                    if agent_slug(query["owner"]) in in_world:
+                        filler = _filler_above(query["owner"], rank(query["text"]), owners)
+                        if filler:
+                            outranked[query["id"], query["owner"], method].append(f"{filler} at {n}")
+    problems = [f"{qid}: by {method}, a filler outranks {owner}: " + ", ".join(dict.fromkeys(found))
+                for (qid, owner, method), found in outranked.items()]
+    history = {owner["name"]: owner["first_task"] for owner in worlds["owner_agents"]}
+    history[worlds["edited_agent"]["name"]] += " " + " ".join(worlds["edited_agent"]["later_tasks"])
+    for query in owned:
+        shared = _content(query["text"]) & _content(history[query["owner"]])
+        if shared and shared <= PERSON_NAME_WORDS:
+            problems.append(f"{query['id']}: shares only a name with {query['owner']}'s history: "
+                            + ", ".join(sorted(shared)))
+    return sorted(problems)
+
+
+def _content(text: str) -> set[str]:
+    return set(agent_search._words(text)) - FUNCTION_WORDS
 
 
 def _place(name: str, ranked: list[str]) -> int | str:
@@ -185,9 +245,14 @@ def main(argv=None) -> None:
     parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
     parser.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
     parser.add_argument("--out", type=Path, default=EVALS_DIR / "results" / "search")
+    parser.add_argument("--check", action="store_true", help="only check the requests, with BM25 and embeddings")
     args = parser.parse_args(argv)
 
     queries = yaml.safe_load(args.queries.read_text(encoding="utf-8"))
+    if args.check:
+        problems = check(queries, args.sizes, args.seeds)
+        print("\n".join(problems) or f"All {len(queries['queries'])} requests pass.")
+        raise SystemExit(1 if problems else 0)
     written = []
     if str(args.router_searches) != "none":
         with args.router_searches.open(encoding="utf-8") as file:
