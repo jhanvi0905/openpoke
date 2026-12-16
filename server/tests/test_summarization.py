@@ -37,7 +37,7 @@ def _final(text: str) -> Dict[str, Any]:
 
 def test_summarizer_uses_its_own_timeout(conversation, monkeypatch):
     log, _ = conversation
-    monkeypatch.setattr(get_settings(), "summarizer_timeout_seconds", 180.0)
+    monkeypatch.setattr(get_settings(), "summarizer_timeout_seconds", 123.0)
     timeouts: List[float] = []
 
     async def llm(*, timeout: float, **_: Any):
@@ -49,7 +49,7 @@ def test_summarizer_uses_its_own_timeout(conversation, monkeypatch):
         log.record_user_message(f"message {n}")
 
     assert asyncio.run(summarize_conversation()) is True
-    assert timeouts == [180.0]
+    assert timeouts == [123.0]
 
 
 def test_failed_summarization_keeps_the_saved_summary(conversation, monkeypatch):

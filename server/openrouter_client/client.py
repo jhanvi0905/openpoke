@@ -17,6 +17,7 @@ from ..observability import (
 )
 
 OpenRouterBaseURL = get_settings().openrouter_base_url
+DEFAULT_TIMEOUT_SECONDS = 60.0
 
 
 class OpenRouterError(RuntimeError):
@@ -68,7 +69,7 @@ async def request_chat_completion(
     prompt_version: Optional[str] = None,
     trace_metadata: Optional[Dict[str, Any]] = None,
     temperature: Optional[float] = None,
-    timeout: float = 60.0,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     """Request a chat completion and return the raw JSON payload.
 
@@ -171,7 +172,7 @@ async def _post_chat_completion(
     base_url: str,
     prompt_cache_key: Optional[str] = None,
     temperature: Optional[float] = None,
-    timeout: float = 60.0,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     """Send the HTTP request and return the raw JSON payload."""
 

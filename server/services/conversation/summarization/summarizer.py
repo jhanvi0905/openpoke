@@ -132,7 +132,7 @@ async def summarize_conversation() -> bool:
                 prompt,
                 settings.summarizer_model,
                 settings.openrouter_api_key,
-                settings.summarizer_timeout_seconds,
+                timeout=settings.summarizer_timeout_seconds,
             )
             span.update(metadata={"summary_tokens_est": estimate_tokens(summary_text or "")})
     summary_body = summary_text if summary_text else state.summary_text
