@@ -33,8 +33,8 @@ def decisions(block: str) -> list[dict]:
     return [dict(re.findall(r'(\w+)="([^"]*)"', line)) for line in block.splitlines() if line.startswith("<decision ")]
 
 
-def test_the_router_sees_three_past_decisions_between_the_agent_list_and_the_request(run):
-    [first, _] = run("explicit_choice", *FRESH, "--ids", "F30")
+def test_the_router_sees_three_past_decisions_between_the_agent_list_and_the_request(run, tmp_path):
+    [first, _] = run("explicit_choice", *FRESH, "--ids", "F30", "--out", tmp_path / "out.csv")
 
     content = first["messages"][0]["content"]
     block = re.search(r"</active_agents>\n\n(<past_routing_decisions>\n.*\n</past_routing_decisions>)\n\n<new_user_message>",
