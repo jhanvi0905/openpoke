@@ -9,7 +9,7 @@ COLUMNS = [
     "experiment", "model", "queries", "agents", "repeat", "id", "kind", "owner", "chosen", "outcome",
     "all_dispatched", "searches", "owner_listed", "owner_found", "chosen_was_seen", "calls", "agents_listed",
     "list_chars", "first_prompt_tokens", "first_cached_tokens", "input_tokens", "output_tokens", "seconds",
-    "reply", "model_returned", "app_commit", "app_prompt", "error",
+    "reply", "model_returned", "app_commit", "app_prompt", "error", "trace_url", "run_id", "config_version",
 ]
 
 

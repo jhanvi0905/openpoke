@@ -156,3 +156,18 @@ def test_a_paid_run_by_meaning_refuses_to_start_without_the_model(run, router, t
         run("embedding_search", "--sizes", 100, "--repeats", 1, "--ids", "Q18", "--max-requests", 1,
             "--out", tmp_path / "out.csv")
     assert router.sent == []
+
+
+def test_each_row_links_to_its_trace(traced, exporter, tmp_path):  # noqa: F811
+    exporter[1]._project_id = "project-1"  # the SDK asks the API for it once; there is no API here
+    routing, _, _ = traced("baseline", GREET, pick(OWNER))
+
+    [row] = read(tmp_path / "out.csv")
+    assert row["trace_url"] == f"http://127.0.0.1:9/project/project-1/traces/{routing.context.trace_id:032x}"
+
+
+def test_a_row_without_a_trace_has_no_link(run, router, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(observability, "_client", observability._NoopLangfuse())  # Langfuse could not start
+    run("baseline", "--sizes", 100, "--repeats", 1, "--ids", "Q18", "--max-requests", 1, "--out", tmp_path / "out.csv")
+    [row] = read(tmp_path / "out.csv")
+    assert row["trace_url"] == ""

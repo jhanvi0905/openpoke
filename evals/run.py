@@ -147,6 +147,17 @@ def score(query: dict, names: list[str], known: set[str]) -> str:
     return "wrong_agent" if slug in known else "duplicate"
 
 
+def trace_url(trace_id: str | None) -> str:
+    """Where to see this request's trace in Langfuse; empty when nothing was traced, such as in a practice run."""
+    link = getattr(get_langfuse(), "get_trace_url", None)
+    if not trace_id or link is None:
+        return ""
+    try:
+        return link(trace_id=trace_id) or ""
+    except Exception:  # the link helps a reviewer; it must never cost a paid row
+        return ""
+
+
 def send_scores(routing, row: dict) -> None:
     """Put the verdict on the trace, so charts can add it up and a failure explains itself."""
     verdict = {"should_pick": row["owner"] or "a new agent", "picked": row["chosen"], "outcome": row["outcome"]}
@@ -196,6 +207,7 @@ async def route(query: dict, messages: list, experiment: experiments.Experiment,
             # The request is synthetic, so its text is sent even when content capture is off.
             with (new_trace("t5-routing", *tags, metadata={"step_id": query["id"]}),
                   traced_observation("t5.routing", input=query["text"]) as routing):
+                row["trace_url"] = trace_url(getattr(routing, "trace_id", None))  # also for a request that errors
                 with tracing_only():
                     routing.update(metadata={
                         "router_roster": mode, "search_method": search_method, "roster_size": len(known),
