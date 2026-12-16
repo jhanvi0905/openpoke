@@ -1,0 +1,52 @@
+"""Summarization under a slow or failing LLM: timeout, saved state, router history (#32)."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Dict, List
+
+import pytest
+
+from server.config import get_settings
+from server.openrouter_client import OpenRouterError
+from server.openrouter_client import client as llm_client
+from server.services.conversation.log import get_conversation_log
+from server.services.conversation.summarization import working_memory_log as working_memory_module
+from server.services.conversation.summarization.summarizer import summarize_conversation
+from server.services.conversation.summarization.working_memory_log import WorkingMemoryLog
+
+
+@pytest.fixture()
+def conversation(tmp_path, monkeypatch):
+    conversation = get_conversation_log()
+    monkeypatch.setattr(conversation, "_path", tmp_path / "conversation.log")
+    working_memory = WorkingMemoryLog(tmp_path / "working_memory.log")
+    monkeypatch.setattr(conversation, "_working_memory_log", working_memory)
+    monkeypatch.setattr(working_memory_module, "_working_memory_log", working_memory)
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "openrouter_api_key", "test-key")
+    monkeypatch.setattr(settings, "conversation_summary_threshold", 2)
+    monkeypatch.setattr(settings, "conversation_summary_tail_size", 1)
+    return conversation, working_memory
+
+
+def _final(text: str) -> Dict[str, Any]:
+    return {"choices": [{"finish_reason": "stop", "message": {"content": text}}]}
+
+
+def test_summarizer_uses_its_own_timeout(conversation, monkeypatch):
+    log, _ = conversation
+    monkeypatch.setattr(get_settings(), "summarizer_timeout_seconds", 180.0)
+    timeouts: List[float] = []
+
+    async def llm(*, timeout: float, **_: Any):
+        timeouts.append(timeout)
+        return _final("summary")
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    for n in range(3):
+        log.record_user_message(f"message {n}")
+
+    assert asyncio.run(summarize_conversation()) is True
+    assert timeouts == [180.0]

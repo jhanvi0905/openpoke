@@ -128,6 +128,7 @@ class Settings(BaseModel):
     # Summarisation controls
     conversation_summary_threshold: int = Field(default=100)
     conversation_summary_tail_size: int = Field(default=10)
+    summarizer_timeout_seconds: float = Field(default=180.0)
 
     @property
     def cors_allow_origins(self) -> List[str]:

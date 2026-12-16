@@ -68,6 +68,7 @@ async def request_chat_completion(
     prompt_version: Optional[str] = None,
     trace_metadata: Optional[Dict[str, Any]] = None,
     temperature: Optional[float] = None,
+    timeout: float = 60.0,
 ) -> Dict[str, Any]:
     """Request a chat completion and return the raw JSON payload.
 
@@ -114,6 +115,7 @@ async def request_chat_completion(
             base_url=base_url,
             prompt_cache_key=prompt_cache_key,
             temperature=temperature,
+            timeout=timeout,
         )
         usage = usage_from_response(response)
         choice = (response.get("choices") or [{}])[0] or {}
@@ -169,6 +171,7 @@ async def _post_chat_completion(
     base_url: str,
     prompt_cache_key: Optional[str] = None,
     temperature: Optional[float] = None,
+    timeout: float = 60.0,
 ) -> Dict[str, Any]:
     """Send the HTTP request and return the raw JSON payload."""
 
@@ -192,7 +195,7 @@ async def _post_chat_completion(
                 url,
                 headers=_headers(api_key=api_key),
                 json=payload,
-                timeout=60.0,  # Set reasonable timeout instead of None
+                timeout=timeout,
             )
             try:
                 response.raise_for_status()
