@@ -61,3 +61,24 @@ def test_requests_not_yet_run_are_left_out(agent_stores, sent_prompts):
     prompt = "\n".join([system, *(message["content"] for message in messages)])
     assert prompt.count(CURRENT) == 1
     assert other not in prompt
+
+
+def test_recurring_agent_prompt_stays_bounded(agent_stores, sent_prompts):
+    """Trigger runs log no request, so each run, not each request, must count as a turn."""
+    logs = get_execution_agent_logs()
+
+    def prompt_after_runs(runs: int) -> str:
+        logs.clear_all()
+        logs.record_request(NAME, "Every morning at 7, triage my overnight email.")
+        logs.record_agent_response(NAME, "Trigger set.")
+        for i in range(runs):  # what a trigger run writes
+            logs.record_action(NAME, f"Calling task_email_search with: overnight {i:03d}")
+            logs.record_agent_response(NAME, f"Day {i:03d}: 3 emails triaged.")
+        logs.record_agent_response(NAME, "Day 999: nothing new.")  # a run that called no tool
+        sent_prompts.clear()
+        assert asyncio.run(ExecutionAgentRuntime(NAME).execute(CURRENT)).success
+        return sent_prompts[0][0]
+
+    short, long = prompt_after_runs(30), prompt_after_runs(365)
+    assert len(long) / len(short) <= 1.05, f"characters after 30 and 365 runs: {len(short)}, {len(long)}"
+    assert "Day 999: nothing new." in long

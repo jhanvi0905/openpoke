@@ -71,7 +71,7 @@ class ExecutionAgent:
         is left out.
         """
         base_prompt = self.build_system_prompt()
-        turns = [turn for turn in self._log_store.load_turns(self.name) if len(turn) > 1]
+        turns = [turn for turn in self._log_store.load_turns(self.name) if not _is_unanswered_request(turn)]
         if not turns:
             return base_prompt
         older, recent = turns[:-RECENT_TURNS], turns[-RECENT_TURNS:]
@@ -112,4 +112,9 @@ class ExecutionAgent:
 def _older_turns_note(turns: List[List[LogEntry]]) -> str:
     """Stands in for turns no longer shown: how many, since when, and the first entry."""
     first = turns[0][0]
-    return f"{len(turns)} earlier requests since {first[1]} are not shown. The first was:\n" + format_entries([first])
+    return f"{len(turns)} earlier turns since {first[1]} are not shown. The first entry was:\n" + format_entries([first])
+
+
+def _is_unanswered_request(turn: List[LogEntry]) -> bool:
+    """A request with nothing logged after it: the current one, or one not yet run."""
+    return len(turn) == 1 and turn[0][0] == "agent_request"

@@ -184,10 +184,14 @@ class ExecutionAgentLogStore:
         return format_entries(self.iter_entries(agent_name))
 
     def load_turns(self, agent_name: str) -> List[List[LogEntry]]:
-        """The agent's log grouped into turns, each starting at a request."""
+        """The agent's log grouped into turns: one per run, each ending at a response.
+
+        A turn starts at a request, or after a response when the next run logged
+        none, as trigger runs do.
+        """
         turns: List[List[LogEntry]] = []
         for entry in self.iter_entries(agent_name):
-            if entry[0] == "agent_request" or not turns:
+            if not turns or entry[0] == "agent_request" or turns[-1][-1][0] == "agent_response":
                 turns.append([])
             turns[-1].append(entry)
         return turns
