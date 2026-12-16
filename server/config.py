@@ -50,7 +50,7 @@ def _env_flag(name: str) -> bool:
 
 def _router_roster() -> str:
     """How the interaction agent sees the roster: every name, or a short list plus a search tool."""
-    value = (os.getenv("ROUTER_ROSTER") or "full").strip().lower()
+    value = (os.getenv("ROUTER_ROSTER") or "shortlist").strip().lower()
     if value not in {"full", "shortlist"}:
         logger.warning(f"Unknown ROUTER_ROSTER '{value}'; using 'full'")
         return "full"
@@ -63,7 +63,7 @@ SEARCH_METHODS: tuple[SearchMethod, ...] = get_args(SearchMethod)
 
 
 def _router_search() -> SearchMethod:
-    value = (os.getenv("ROUTER_SEARCH") or "bm25").strip().lower()
+    value = (os.getenv("ROUTER_SEARCH") or "embedding").strip().lower()
     for method in SEARCH_METHODS:
         if value == method:
             return method

@@ -12,11 +12,18 @@ from eval_helpers import T2, dispatch, saved_entries, variants
 from evals.roster_gen import QUERIES, RECENT, make_world
 from server.agents.interaction_agent.agent import prepare_message_with_history
 from server.agents.interaction_agent.runtime import InteractionAgentRuntime
+from server.config import get_settings
 from server.services.conversation import get_conversation_log
 from server.services.execution.log_store import agent_slug
 
 SIZES = [10, 100, 1000]
 EDITED = QUERIES["edited_agent"]["name"]
+
+
+@pytest.fixture(autouse=True)
+def ranked_as_shipped(monkeypatch):
+    """T2 checks the list the app sends, so it ranks by meaning, the app's default; other tests use BM25."""
+    monkeypatch.setattr(get_settings(), "router_search", "embedding")
 
 
 @pytest.fixture()

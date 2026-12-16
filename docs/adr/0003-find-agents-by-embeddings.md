@@ -4,6 +4,8 @@ Date: 2026-12-15. Status: accepted. Follows [ADR 2](0002-keep-the-full-agent-lis
 
 Status update: [#20](https://github.com/jhanvi0905/openpoke/issues/20) wires the rankers behind `ROUTER_SEARCH` (default `bm25`), so the app still ranks by BM25 unless it is set.
 
+Status update, 2026-12-16: the live runs of [#22](https://github.com/jhanvi0905/openpoke/issues/22) missed the live targets, and so did the full list. The defaults become `ROUTER_ROSTER=shortlist` and `ROUTER_SEARCH=embedding`, as a stated exception to [#17](https://github.com/jhanvi0905/openpoke/issues/17)'s rule. See [Live runs](#live-runs-22) for why.
+
 ## Decision
 
 Embeddings only, ranked by cosine similarity, is the method that gets paid live runs. Hybrid also passed the mark but missed Q13 in every world. BM25 stays the app's default until the live runs say otherwise.
@@ -95,6 +97,55 @@ Every method lists both traps, embeddings 1st. Rejecting them is the router's jo
 
 The request is now embedded on its own, not in one batch with the cards. That moved one rank in the 24 requests: Q18's owner went from 2nd to 3rd with embeddings at 1,000 agents, still listed, because its score and the next agent's differ by less than 0.0001.
 
+## Live runs (#22)
+
+On the 24 unseen requests, at 100 and 1,000 agents with 3 repeats. The baseline ran twice from the same commit, to measure noise.
+
+| Agents | Measure | Baseline (run 1, rerun) | BM25 short list | Embeddings | Target |
+|---|---|---|---|---|---|
+| 100 | Existing tasks right, of 60 | 54, 53 | 47 | 54 | ≥ 58 |
+| 100 | Duplicates | 6, 6 | 9 | 4 | 0 |
+| 1,000 | Existing tasks right, of 60 | 56, 55 | 44 | 53 | ≥ 58 |
+| 1,000 | Duplicates | 4, 5 | 11 | 3 | 0 |
+| Both | U21/U22, new tasks sent to an old agent, of 12 | 12, 12 | 5 | 2 | ≤ 2 |
+| Both | Wrong answers in total, of 144 | 22, 25 | 34 | 15 | |
+| 1,000 | First prompt | 14,150 tokens | 3,612 tokens | 3,587 tokens | report only |
+
+The two baseline runs differ by at most 1 in any cell. With embeddings, the right agent reached the router in 120 of 120 existing-task runs, against 105 with BM25. All 15 of its wrong answers, of 144, were the router's decision, not search. How answers are scored: [evals/README.md](../../evals/README.md#how-answers-are-scored).
+
+### Decision: sending a new task to an old agent is worse than making a duplicate agent
+
+The router can make two opposite errors, and changing its reuse rule trades one for the other (`stricter_rule`, `same_item`):
+
+- **Wrong reuse:** a new task sent to an existing agent. Example: "Rohan has a fresh quote for a security audit" sent to "Rohan vendor quote".
+- **Duplicate:** an existing task given a new agent instead of the one that did the earlier work. Example: "Let Nital know I'll bring tote bags to the farmers market" given a new "Nital farmers market tote bags" agent instead of "Nital weekend plans".
+
+When the two trade off, wrong reuse counts as the worse. Why:
+
+- **It costs more tokens, and the cost grows.** An execution agent replays its history on every run: 837 tokens with no history, about 126 more per past request (T1's short synthetic entries, so real costs are higher). A wrongly reused agent carries the old history on every later run of both tasks. A duplicate starts empty, so it runs cheaper.
+- **It fails silently and permanently.** The old agent is anchored on the old task, so it may answer about the old quote instead of the new audit, and nobody notices. Its mixed history cannot be split. A duplicate lacks context, which shows up as a search or a question, and it can be merged later.
+
+Answer quality was not measured: the runs stop at the routing choice. The follow-up issues measure it.
+
+### Decision: make the short list with embeddings the default, as an exception
+
+Every design missed the targets, the full list included, so #17's rule would keep the full list and its overhead. The problem was overhead (spec [#3](https://github.com/jhanvi0905/openpoke/issues/3)), and the targets were there to stop routing getting worse. Embeddings cut the first prompt by 75% at 1,000 agents and keep it flat as agents grow. They also send far fewer new tasks to old agents (2 of 12 against 12 of 12) and make fewer duplicates.
+
+- **The cost we accept:** 53 against 55–56 existing tasks right at 1,000 agents. We accept at most 1 request more wrong than the baseline.
+- **What reverses it:** the follow-up paired test, on fresh requests run beside the baseline. The default goes back to `full` if embeddings get 2 or more requests more wrong than the baseline, or send more new tasks to old agents. Duplicates are reported but do not reverse it.
+- **Not changed:** `gates.yaml` and #17. The exception is recorded here, not by moving the targets.
+- **Limits:** one run. The router was `muse-spark-1.3`, not the app's `claude-sonnet-4`. A follow-up checks the app's model.
+- **The model is now a required install.** `fastembed` moved into `server/requirements.txt`, so the default install runs the design that was measured, not the BM25 short list, which did worst here. This reverses #17's user story 5 ("the default install stays as light as today"). The model downloads once, about 70 MB. If it cannot load, the app still falls back to BM25 and logs a warning.
+- **Experiments keep their baseline.** The eval runner still starts every experiment from the full list and BM25 (`APP_DEFAULTS` in `evals/run.py`), so `baseline` means the same in every result.
+
+### Faulty test cases
+
+These were found after the run. They are recorded here, and the requests are left as they are, because this set has now been examined.
+
+- **U11:** the synthetic world has "Priya address change" filler agents (`roster_gen.py`), which plausibly own the request.
+- **U17:** the owner's history ("Saturday works") holds nothing about the farmers market.
+- **U19:** both misses are the router declining to choose after searching, counted as wrong.
+
 ## Limits
 
 - Every synthetic filler card reads "Handle this: <name>. Done." Only the owners have real sentences, so the owner may stand out to the embeddings for that reason alone. Real cards and the traps of [#15](https://github.com/jhanvi0905/openpoke/issues/15) are the real test.
@@ -108,5 +159,7 @@ The request is now embedded on its own, not in one batch with the cards. That mo
 
 1. [#20](https://github.com/jhanvi0905/openpoke/issues/20): add `ROUTER_SEARCH` (`bm25` by default, `embedding`, `hybrid`), with BM25 as the fallback when the model cannot load.
 2. Paid live runs of embeddings only, with `ROUTER_ROSTER=shortlist`, on the requests from #15, against the targets in `gates.yaml`, unchanged.
+
+Both are done. The results are in [Live runs](#live-runs-22). What remains is in [#27](https://github.com/jhanvi0905/openpoke/issues/27): the router's reuse decision, the paired run that can reverse this default, the app's own model, execution-agent history, and summarization.
 
 Comparison: [`evals/compare_search.py`](../../evals/compare_search.py). It takes any queries file: `python -m evals.compare_search --queries <file>`. Results: [`evals/results/search/`](../../evals/results/search), with every rank in [`routing_queries.md`](../../evals/results/search/routing_queries.md).

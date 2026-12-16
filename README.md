@@ -37,9 +37,9 @@ OpenPoke is a simplified, open-source take on [Interaction Company’s](https://
    - Replace `your_composio_api_key_here` and `your_gmail_auth_config_id_here` in `.env`
 
    **Agent list (Optional)**
-   - `ROUTER_ROSTER=full` (default) shows the interaction agent the name of every agent
-   - `ROUTER_ROSTER=shortlist` shows at most 10, the best matches for the message and the newest, and lets it search for the rest
-   - `ROUTER_SEARCH=bm25` (default) finds those matches by shared words; `embedding` finds them by meaning, and `hybrid` by both. These two need `pip install -r server/requirements-search.txt`; without the model, BM25 is used
+   - `ROUTER_ROSTER=shortlist` (default, ADR 3) shows at most 10, the best matches for the message and the newest, and lets it search for the rest
+   - `ROUTER_ROSTER=full` shows the interaction agent the name of every agent
+   - `ROUTER_SEARCH=embedding` (default) finds those matches by meaning, with a local model of about 70 MB downloaded on first use; `bm25` finds them by shared words, and `hybrid` by both. If the model cannot load, BM25 is used
 4. **(Required) Create and activate a Python 3.11+ virtualenv:**
    ```bash
    # Ensure you're using Python 3.11+

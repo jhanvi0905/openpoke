@@ -1,6 +1,6 @@
 # 2. Keep the full agent list as the default
 
-Date: 2026-12-15. Status: accepted. Follows [ADR 1](0001-do-not-replace-agent-list-with-search.md). Spec: [#6](https://github.com/jhanvi0905/openpoke/issues/6).
+Date: 2026-12-15. Status: superseded by [ADR 3](0003-find-agents-by-embeddings.md#live-runs-22), which makes the short list, ranked by embeddings, the default. Follows [ADR 1](0001-do-not-replace-agent-list-with-search.md). Spec: [#6](https://github.com/jhanvi0905/openpoke/issues/6).
 
 ## Decision
 

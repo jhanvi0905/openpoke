@@ -57,7 +57,7 @@ MAX_CALLS = InteractionAgentRuntime.MAX_TOOL_ITERATIONS
 ATTEMPTS = 4
 PARALLEL = 4
 TEMPERATURE = 0
-APP_DEFAULTS = {"router_roster": "full", "router_search": "bm25"}  # whatever .env says, an experiment starts from the app as it ships
+APP_DEFAULTS = {"router_roster": "full", "router_search": "bm25"}  # whatever .env says, an experiment starts from the app before ADR 3, so `baseline` keeps its meaning
 REUSE_LINE = "Don't worry if the agent name is unrelated"  # part of the prompt line that a rule replaces
 
 
@@ -305,7 +305,7 @@ def check_model(experiment: experiments.Experiment) -> None:
     reason = agent_search.embedding_unavailable()
     if reason is not None:
         raise SystemExit(f"router_search={method} needs the embedding model, which could not load ({reason}). "
-                         "Install it with pip install -r server/requirements-search.txt, or use --practice.")
+                         "Install it with pip install -r server/requirements.txt, or use --practice.")
 
 
 def check_committed(out: Path) -> None:

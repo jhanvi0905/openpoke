@@ -28,7 +28,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("value, method, warned", [
-    ("", "bm25", False),
+    ("", "embedding", False),
     ("bm25", "bm25", False),
     ("embedding", "embedding", False),
     (" Hybrid ", "hybrid", False),
@@ -140,12 +140,12 @@ def test_a_model_that_cannot_load_is_not_loaded_again_every_turn(agents, shortli
     assert len(tries) == 1
 
 
-def test_the_default_ranks_by_words_and_never_touches_the_model(agents, shortlist, turn, monkeypatch):  # noqa: F811
+def test_bm25_ranks_by_words_and_never_touches_the_model(agents, shortlist, turn, monkeypatch):  # noqa: F811
     """The prompt is the one ADR 2 measured: these lines are BM25's, as in test_router_roster."""
     assert get_settings().router_search == "bm25"
 
     def no_model():
-        raise AssertionError("the default must not load the model")
+        raise AssertionError("BM25 must not load the model")
 
     monkeypatch.setattr(agent_search, "_model_embedder", no_model)
     agents(WEEKEND, ("Budget", "Send the budget.", "Sent."), *"abcdef")

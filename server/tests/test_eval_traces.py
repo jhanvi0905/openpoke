@@ -152,7 +152,7 @@ def test_a_paid_run_by_meaning_refuses_to_start_without_the_model(run, router, t
         raise ImportError("No module named 'fastembed'")
 
     monkeypatch.setattr(agent_search, "_model_embedder", cannot_load)
-    with pytest.raises(SystemExit, match="requirements-search.txt"):
+    with pytest.raises(SystemExit, match="requirements.txt"):
         run("embedding_search", "--sizes", 100, "--repeats", 1, "--ids", "Q18", "--max-requests", 1,
             "--out", tmp_path / "out.csv")
     assert router.sent == []

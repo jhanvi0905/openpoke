@@ -32,15 +32,22 @@ def look_alike_label(queries: str) -> str:
 def main(path: Path = RESULTS_DIR) -> None:
     """``path`` is one results file or a folder of them."""
     files = sorted(path.glob("*.csv")) if path.is_dir() else [path]
-    rows = final([row for file in files for row in load(file)])
+    rows = final([{**row, "experiment": label(file, row)} for file in files for row in load(file)])
     names = sorted({row["experiment"] for row in rows})
     for name in names:
         ours = [row for row in rows if row["experiment"] == name]
         for queries in sorted({row["queries"] for row in ours}, key=lambda queries: queries != MAIN_QUERIES):
-            print_queries(name, queries, [row for row in ours if row["queries"] == queries])
+            shown_as = name if queries == MAIN_QUERIES else f"{name} {queries}"  # one line per request file
+            print_queries(shown_as, queries, [row for row in ours if row["queries"] == queries])
         print_runs(name, ours)
     print_versions(names, rows)
     print_models(names, rows)
+
+
+def label(file: Path, row: dict) -> str:
+    """A second run of the same requests goes in `<experiment>_<suffix>.csv`, so it is reported beside the first,
+    not hidden behind it."""
+    return file.stem if file.stem.startswith(f"{row['experiment']}_") else row["experiment"]
 
 
 def print_queries(name: str, queries: str, rows: list[dict]) -> None:
@@ -48,8 +55,8 @@ def print_queries(name: str, queries: str, rows: list[dict]) -> None:
     if not expected:  # nothing to judge, such as the held-out new tasks
         answered = [row for row in rows if row["outcome"] != "error"]
         right = sum(row["outcome"] == "correct" for row in answered)
-        print(f"{name} {queries}: right {right}/{len(answered)}  errors {len(rows) - len(answered)}")
-        print_wrong_answers(f"{name} {queries}", rows)
+        print(f"{name}: right {right}/{len(answered)}  errors {len(rows) - len(answered)}")
+        print_wrong_answers(name, rows)
         print()
         return
     counts = {}

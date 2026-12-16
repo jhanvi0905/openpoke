@@ -57,7 +57,7 @@ def shown(message):
 
 
 @pytest.mark.parametrize("value, mode, warned", [
-    ("", "full", False),
+    ("", "shortlist", False),
     ("full", "full", False),
     ("shortlist", "shortlist", False),
     (" ShortList ", "shortlist", False),

@@ -114,7 +114,7 @@ def run(router, monkeypatch):
 
 
 def test_the_baseline_sends_what_the_app_sends(run, tmp_path):
-    get_settings().router_roster = "shortlist"  # such as from .env: the baseline is still the default app
+    get_settings().router_roster = "shortlist"  # such as from .env: the baseline is still the full list
     [first, _] = run("baseline", *ONE, "--out", tmp_path / "a.csv")
 
     assert (first["system"], first["tools"]) == (build_system_prompt(), TOOL_SCHEMAS)

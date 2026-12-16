@@ -89,7 +89,9 @@ def test_the_saved_results_explain_the_published_duplicates(saved):
 def test_the_saved_results_say_how_often_search_found_the_right_agent(saved):
     assert [line for line in saved if " search: " in line] == [
         "bm25_search search: found the right agent in 91 of 96 existing-task runs that searched",
-        "short_list search: found the right agent in 12 of 20 existing-task runs that searched"]
+        "embedding_search unseen_requests search: found the right agent in 22 of 23 existing-task runs that searched",
+        "short_list search: found the right agent in 12 of 20 existing-task runs that searched",
+        "short_list unseen_requests search: found the right agent in 23 of 41 existing-task runs that searched"]
 
 
 def test_the_saved_held_out_requests_are_reported_apart(saved):
@@ -133,6 +135,19 @@ def test_running_an_answered_request_again_cannot_replace_its_answer(report):
     assert "existing tasks right 59/60 duplicates 1" in starting(lines, "same_item 100 agents")
 
 
+def test_a_rerun_in_its_own_file_is_reported_beside_the_first_run(tmp_path, capsys):
+    query = QUERIES["queries"][0]
+    for name, rows in {"same_item": results(), "same_item_rerun": results({(100, 1, query["id"]): "duplicate"})}.items():
+        with open(tmp_path / f"{name}.csv", "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+    report_module.main(tmp_path)
+    lines = [" ".join(line.split()) for line in capsys.readouterr().out.splitlines()]
+    assert "existing tasks right 60/60 duplicates 0" in starting(lines, "same_item 100 agents")
+    assert "existing tasks right 59/60 duplicates 1" in starting(lines, "same_item_rerun 100 agents")
+
+
 def test_a_run_that_has_only_errors_so_far(report):
     lines = report([row(*REQUESTS[0], "error")])
     assert "existing tasks right 0/0 duplicates 0 N01/N02 wrong 0/0 errors 1" in starting(lines, "same_item 100 agents")
@@ -152,7 +167,8 @@ def test_it_warns_when_results_come_from_different_app_versions(report, saved):
     [unknown] = warnings(ours, results(experiment="baseline", app_commit="not recorded", app_prompt="not recorded"))
     assert "baseline: not recorded" in unknown and "cannot be compared" in unknown
     assert warnings(results(app_commit="not recorded", app_prompt="not recorded")) == []
-    assert [line for line in saved if line.startswith("Warning")] == []  # nothing recorded yet, so nothing to compare
+    [saved_warning] = [line for line in saved if line.startswith("Warning")]  # older runs recorded no version
+    assert "not recorded" in saved_warning and "baseline_rerun: 08c5e5e" in saved_warning
 
 
 QUERY = {query["id"]: query for query in QUERIES["queries"]}
