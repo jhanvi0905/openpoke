@@ -4,11 +4,11 @@
 # Amended 2026-12-15 for issue #15: look-alikes are listed per request file, so unseen_requests.yaml is judged on its own two.
 # Amended 2026-12-16 for issue #28, before any run of fresh_requests.yaml: the paired target below.
 # Amended 2026-12-16 for issue #31 (ADR 4): T1's 5-to-50 ratio allowed at most about 4 turns and passed with no history.
-# It now checks growth from 50 to 500 past requests, and that an agent with up to 6 past turns (the most seen) sees all of them.
+# It now checks growth from 50 to 500 past runs, and that an agent with up to 8 past runs (the most seen) sees all of them. T1 is loosened.
 K: {relevant: 5, recent: 5}
 queries: evals/routing_queries.yaml   # 20 old-owner (half paraphrased) + 3-5 no-owner
 deterministic:   # baseline fails on size; fix must pass
-  T1: {growth_ratio_n500_over_n50_max: 1.05, current_request_duplicated: false, every_turn_shown_up_to: 6}
+  T1: {growth_ratio_n500_over_n50_max: 1.05, current_request_duplicated: false, every_turn_shown_up_to: 8}
   T2: {recall_at_10_min: 0.90, rendered_max: 10, list_tokens_at_1000_max_ratio_vs_baseline: 0.10, edited_agent_found: true, variants_to_entries: 1, legacy_and_duplicate_rosters_load: true}
   sprawl: {entries_equal_distinct_slugs: true, logs_equal_entries: true}
 live:            # every experiment in evals/experiments; the minimum and duplicates apply at each size
