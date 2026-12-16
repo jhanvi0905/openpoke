@@ -1,4 +1,4 @@
-# 4. Cap an execution agent's history at 10 turns
+# 5. Cap an execution agent's history at 10 turns
 
 Date: 2026-12-16. Status: accepted. Spec: [#31](https://github.com/jhanvi0905/openpoke/issues/31), part of [#27](https://github.com/jhanvi0905/openpoke/issues/27).
 

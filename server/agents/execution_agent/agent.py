@@ -30,7 +30,7 @@ You have access to Gmail tools to help complete your tasks. When given instructi
 Be thorough, accurate, and efficient in your execution."""
 
 # Turns shown in full; older ones become a one-line note, so the prompt stops
-# growing. No real agent has passed 6 past requests (ADR 4).
+# growing. No real agent has passed 6 past requests (ADR 5).
 RECENT_TURNS = 10
 
 # Hash of the template, so every agent shares a version until the wording changes.
