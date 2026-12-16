@@ -1,6 +1,5 @@
 """Compare the ways of finding an agent offline: no router, no model call, no API key.
 
-    pip install -r server/requirements-search.txt          # the embedding model, about 70 MB on first use
     python -m evals.compare_search                         # the 24 requests in routing_queries.yaml
     python -m evals.compare_search --queries <file.yaml>   # any queries file in the same format
 

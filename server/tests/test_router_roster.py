@@ -57,11 +57,11 @@ def shown(message):
 
 
 @pytest.mark.parametrize("value, mode, warned", [
-    ("", "full", False),
+    ("", "shortlist", False),
     ("full", "full", False),
     ("shortlist", "shortlist", False),
     (" ShortList ", "shortlist", False),
-    ("short-list", "full", True),
+    ("short-list", "shortlist", True),
 ])
 def test_the_setting_comes_from_the_environment(value, mode, warned):
     """In a fresh process, as the server starts, because settings are read at import."""

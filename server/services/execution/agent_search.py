@@ -286,7 +286,7 @@ def embedding_unavailable() -> str | None:
 
 
 def _model_embedder() -> Embedder:
-    """The local embedding model, loaded on first use. fastembed is in requirements-search.txt, not the default install.
+    """The local embedding model, loaded on first use. fastembed is in requirements.txt; the model downloads on first use.
 
     A failed load is remembered for ``RETRY_AFTER`` seconds, so a missing package or download costs one
     turn in ten minutes, not every turn, and a network that comes back needs no restart.

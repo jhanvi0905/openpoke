@@ -3,7 +3,7 @@
 Aimed at short_list's 8 misses ("team retreat" vs "offsite catering"). Offline, the right agent is listed for 100% of
 the original requests and 92% of the unseen ones. Not run live yet: #22. See ADR 3.
 
-Needs the model: pip install -r server/requirements-search.txt. A paid run refuses to start without it.
+Needs the model (fastembed, in server/requirements.txt). A paid run refuses to start without it.
 """
 
 from evals.experiments import Experiment
