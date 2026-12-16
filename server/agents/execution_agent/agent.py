@@ -1,10 +1,9 @@
 """Execution Agent implementation."""
 
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Tuple
+from typing import Any, Dict, List
 
-from ...services.execution import get_execution_agent_logs
-from ...services.execution.log_store import format_entries
+from ...services.execution import LogEntry, format_entries, get_execution_agent_logs
 from ...logging_config import logger
 from ...observability import prompt_version
 
@@ -70,7 +69,7 @@ class ExecutionAgent:
         user message, so it is left out here.
         """
         base_prompt = self.build_system_prompt()
-        turns = _split_turns(self._log_store.iter_entries(self.name))
+        turns = self._log_store.load_turns(self.name)
         if turns and turns[-1] == [("agent_request", turns[-1][0][1], current_request)]:
             turns.pop()  # the current request, not yet answered
         if not turns:
@@ -78,7 +77,7 @@ class ExecutionAgent:
         older, recent = turns[:-RECENT_TURNS], turns[-RECENT_TURNS:]
         history = format_entries(entry for turn in recent for entry in turn)
         if older:
-            history = f"{_summarize(older)}\n\n{history}"
+            history = f"{_older_turns_note(older)}\n\n{history}"
         return f"{base_prompt}\n\n# Execution History\n\n{history}"
 
     # Format current instruction as user message for LLM consumption
@@ -109,17 +108,8 @@ class ExecutionAgent:
         self._log_store.record_tool_response(self.name, tool_name, result[:500])
 
 
-def _split_turns(entries: Iterable[Tuple[str, str, str]]) -> List[List[Tuple[str, str, str]]]:
-    """Group log entries into turns, each starting at a request."""
-    turns: List[List[Tuple[str, str, str]]] = []
-    for entry in entries:
-        if entry[0] == "agent_request" or not turns:
-            turns.append([])
-        turns[-1].append(entry)
-    return turns
 
-
-def _summarize(turns: List[List[Tuple[str, str, str]]]) -> str:
-    """Stands in for turns no longer shown: how many, since when, and the request that started the agent."""
+def _older_turns_note(turns: List[List[LogEntry]]) -> str:
+    """Stands in for turns no longer shown: how many, since when, and the first entry."""
     first = turns[0][0]
     return f"{len(turns)} earlier requests since {first[1]} are not shown. The first was:\n" + format_entries([first])

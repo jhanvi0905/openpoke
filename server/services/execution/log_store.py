@@ -36,7 +36,11 @@ def _decode_payload(payload: str) -> str:
     return unescape(payload).replace("\\n", "\n")
 
 
-def format_entries(entries: Iterable[Tuple[str, str, str]]) -> str:
+# One log line: (tag, timestamp, payload).
+LogEntry = Tuple[str, str, str]
+
+
+def format_entries(entries: Iterable[LogEntry]) -> str:
     """Render (tag, timestamp, payload) entries as the transcript the agent reads."""
     parts: List[str] = []
     for tag, timestamp, payload in entries:
@@ -178,6 +182,15 @@ class ExecutionAgentLogStore:
     def load_transcript(self, agent_name: str) -> str:
         """Load the full transcript for inclusion in system prompt."""
         return format_entries(self.iter_entries(agent_name))
+
+    def load_turns(self, agent_name: str) -> List[List[LogEntry]]:
+        """The agent's log grouped into turns, each starting at a request."""
+        turns: List[List[LogEntry]] = []
+        for entry in self.iter_entries(agent_name):
+            if entry[0] == "agent_request" or not turns:
+                turns.append([])
+            turns[-1].append(entry)
+        return turns
 
     def load_recent(self, agent_name: str, limit: int = 10) -> list[tuple[str, str, str]]:
         """Load recent log entries."""
