@@ -52,8 +52,8 @@ def _router_roster() -> str:
     """How the interaction agent sees the roster: every name, or a short list plus a search tool."""
     value = (os.getenv("ROUTER_ROSTER") or "shortlist").strip().lower()
     if value not in {"full", "shortlist"}:
-        logger.warning(f"Unknown ROUTER_ROSTER '{value}'; using 'shortlist'")
-        return "shortlist"
+        logger.warning(f"Unknown ROUTER_ROSTER '{value}'; using 'full'")
+        return "full"
     return value
 
 
@@ -67,8 +67,8 @@ def _router_search() -> SearchMethod:
     for method in SEARCH_METHODS:
         if value == method:
             return method
-    logger.warning(f"Unknown ROUTER_SEARCH '{value}'; using 'embedding'")
-    return "embedding"
+    logger.warning(f"Unknown ROUTER_SEARCH '{value}'; using 'bm25'")
+    return "bm25"
 
 
 _INTERACTION_MODEL = os.getenv("OPENPOKE_INTERACTION_MODEL") or "anthropic/claude-sonnet-4"

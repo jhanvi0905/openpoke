@@ -32,7 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
     ("bm25", "bm25", False),
     ("embedding", "embedding", False),
     (" Hybrid ", "hybrid", False),
-    ("embeddings", "embedding", True),
+    ("embeddings", "bm25", True),
 ])
 def test_the_setting_comes_from_the_environment(value, method, warned):
     """In a fresh process, as the server starts, because settings are read at import."""

@@ -61,7 +61,7 @@ def shown(message):
     ("full", "full", False),
     ("shortlist", "shortlist", False),
     (" ShortList ", "shortlist", False),
-    ("short-list", "shortlist", True),
+    ("short-list", "full", True),
 ])
 def test_the_setting_comes_from_the_environment(value, mode, warned):
     """In a fresh process, as the server starts, because settings are read at import."""
