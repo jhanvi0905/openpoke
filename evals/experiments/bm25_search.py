@@ -1,4 +1,9 @@
-"""The 5 newest agents, a BM25 search tool for the rest, and the stricter rule. Rejected: see ADR 1."""
+"""bm25_search (traced as arm:ask-v1): replace the full list with search.
+
+The router sees only the 5 newest agents and must call a keyword (BM25) search tool to find older ones, with the
+strict rule of stricter_rule: reuse only for the same item and the same job. Result: 46 duplicate agents, mostly
+because the router did not search or ignored what it found. Rejected: see ADR 1.
+"""
 
 from html import escape
 
@@ -31,13 +36,13 @@ def render(card: AgentCard) -> str:
 
 
 def newest_agents() -> str:
-    newest_first, hidden = shortlist_agents("")  # an empty message matches nothing, which leaves the newest
+    newest_first, hidden, _ = shortlist_agents("")  # an empty message matches nothing, which leaves the agents used last
     shown = [render(card) for card in reversed(newest_first)]
     return "\n".join([*shown, f"{hidden} older agents are not shown. Use search_agents to find them."])
 
 
 def search(arguments: dict) -> tuple[str, list[str]]:
-    cards = search_cards(str(arguments.get("query") or ""))
+    cards, _ = search_cards(str(arguments.get("query") or ""))
     return "\n".join(map(render, cards)) or "No matching agents.", [card.name for card in cards]
 
 

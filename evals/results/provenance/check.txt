@@ -1,0 +1,37 @@
+What the router was shown, rebuilt from the current runner and compared with each saved row.
+
+baseline (control: ran on committed code)
+  agents_listed: 144 of 144 rows match
+  list_chars: 144 of 144 rows match
+  owner_listed: nothing to check, 144 not recorded
+  owner_found: nothing to check, 144 not recorded
+
+bm25_search
+  agents_listed: nothing to check, 144 not recorded
+  list_chars: nothing to check, 144 not recorded
+  owner_listed: nothing to check, 144 not recorded
+  owner_found: 106 of 106 rows match, 38 not applicable
+
+same_item
+  agents_listed: nothing to check, 144 not recorded
+  list_chars: nothing to check, 144 not recorded
+  owner_listed: nothing to check, 144 not recorded
+  owner_found: nothing to check, 144 not applicable
+
+short_list (control: ran on committed code)
+  agents_listed: 156 of 156 rows match
+  list_chars: 156 of 156 rows match
+  owner_listed: 156 of 156 rows match
+  owner_found: 48 of 48 rows match, 108 not applicable
+
+stricter_rule
+  agents_listed: nothing to check, 144 not recorded
+  list_chars: nothing to check, 144 not recorded
+  owner_listed: nothing to check, 144 not recorded
+  owner_found: nothing to check, 144 not applicable
+
+First prompt tokens minus the baseline's for the same request (one value means one fixed change):
+  bm25_search: 6 distinct value(s) overall. Per world: 100 agents, repeat 1: -831; 100 agents, repeat 2: -825; 100 agents, repeat 3: -835; 1000 agents, repeat 1: -10736; 1000 agents, repeat 2: -10735; 1000 agents, repeat 3: -10742
+  same_item: 1 distinct value(s) overall. Per world: 100 agents, repeat 1: -23; 100 agents, repeat 2: -23; 100 agents, repeat 3: -23; 1000 agents, repeat 1: -23; 1000 agents, repeat 2: -23; 1000 agents, repeat 3: -23
+  short_list: 75 distinct value(s) overall. Per world: 100 agents, repeat 1: -769, -690, -663, -652, -643, -642, -641, -639, -637, -635, -634, -632, -631, -630, -628, -624, -619; 100 agents, repeat 2: -763, -657, -643, -636, -635, -633, -632, -631, -628, -626, -625, -624, -622, -620, -618, -614, -613, -610; 100 agents, repeat 3: -773, -687, -664, -656, -655, -647, -646, -645, -643, -642, -641, -639, -636, -635, -634, -632, -628, -624, -623; 1000 agents, repeat 1: -10674, -10575, -10547, -10545, -10544, -10543, -10542, -10541, -10540, -10539, -10536, -10535, -10533, -10529, -10527, -10524, -10521; 1000 agents, repeat 2: -10673, -10574, -10546, -10544, -10543, -10542, -10541, -10540, -10538, -10535, -10534, -10532, -10531, -10530, -10528, -10526, -10523, -10520; 1000 agents, repeat 3: -10680, -10581, -10563, -10553, -10551, -10550, -10549, -10548, -10546, -10545, -10542, -10541, -10540, -10539, -10535, -10533, -10530, -10527
+  stricter_rule: 1 distinct value(s) overall. Per world: 100 agents, repeat 1: -10; 100 agents, repeat 2: -10; 100 agents, repeat 3: -10; 1000 agents, repeat 1: -10; 1000 agents, repeat 2: -10; 1000 agents, repeat 3: -10

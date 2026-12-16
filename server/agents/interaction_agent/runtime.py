@@ -1,5 +1,6 @@
 """Interaction Agent Runtime - handles LLM calls for user and agent turns."""
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
@@ -168,13 +169,16 @@ class InteractionAgentRuntime:
             input=text if is_user else content_if_enabled(text),
             version=PROMPT_VERSION,
         ) as span, assistant_pass(turn_ids) as scored_turns:
-            roster_text, names_shown = render_active_agents(text)  # reloads roster.json
+            # Reloads roster.json, and may rank by the embedding model: off the event loop, which serves every request.
+            roster_text, names_shown, search_method = await asyncio.to_thread(render_active_agents, text)
             roster_names = get_agent_roster().get_agents()
             with tracing_only():
                 span.update(
                     metadata={
                         "trigger": message_type,
                         "router_roster": self.settings.router_roster,
+                        # What ranked the short list's matches, BM25 if the model failed; None for the full list.
+                        "search_method": search_method,
                         "roster_size": len(roster_names),
                         "roster_names_shown": names_shown,
                         "roster_tokens_est": estimate_tokens(roster_text),
@@ -313,7 +317,10 @@ class InteractionAgentRuntime:
             for tool_call in parsed_tool_calls:
                 summary.tool_names.append(tool_call.name)
 
-                result = self._execute_tool(tool_call, summary)
+                if tool_call.name == "search_agents":  # may rank by the embedding model, so off the event loop
+                    result = await asyncio.to_thread(self._execute_tool, tool_call, summary)
+                else:
+                    result = self._execute_tool(tool_call, summary)
 
                 if tool_call.name == "send_message_to_agent" and result.success:
                     # The stored name, so two spellings count as one agent.
@@ -322,7 +329,7 @@ class InteractionAgentRuntime:
                     summary.user_messages.append(result.user_message)
                 if result.draft_shown:
                     summary.drafts_shown += 1
-                if result.trace_info:
+                if tool_call.name == "send_message_to_agent" and result.trace_info:
                     summary.dispatches.append(result.trace_info)
 
                 tool_message = {

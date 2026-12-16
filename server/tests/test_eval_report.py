@@ -12,7 +12,7 @@ REQUESTS = [(size, repeat, query) for size in (100, 1000) for repeat in (1, 2, 3
 
 def row(size, repeat, query, outcome="correct", **other):
     return {"experiment": "same_item", "queries": "routing_queries", "agents": size, "repeat": repeat,
-            "id": query["id"], "owner": query["owner"] or "", "outcome": outcome, "searches": "", "owner_listed": "",
+            "id": query["id"], "owner": query["owner"] or "", "outcome": outcome, "chosen": "", "searches": "", "owner_listed": "",
             "owner_found": "", "calls": 2, "first_prompt_tokens": 0 if outcome == "error" else 4000,
             "input_tokens": 0 if outcome == "error" else 9000, "app_commit": "abc1234", "app_prompt": "11111111", **other}
 
@@ -153,3 +153,62 @@ def test_it_warns_when_results_come_from_different_app_versions(report, saved):
     assert "baseline: not recorded" in unknown and "cannot be compared" in unknown
     assert warnings(results(app_commit="not recorded", app_prompt="not recorded")) == []
     assert [line for line in saved if line.startswith("Warning")] == []  # nothing recorded yet, so nothing to compare
+
+
+QUERY = {query["id"]: query for query in QUERIES["queries"]}
+
+
+def wrong(query_id, outcome, chosen, size=1000, repeat=1, **other):
+    return row(size, repeat, QUERY[query_id], outcome, chosen=chosen, **{"trace_url": "https://lf/t1", **other})
+
+
+def test_every_wrong_answer_is_listed_with_its_cause(report):
+    lines = report([
+        row(100, 1, QUERY["Q01"], chosen=QUERY["Q01"]["owner"], trace_url=""),
+        wrong("Q16", "duplicate", "Team retreat food", owner_listed="False", searches="retreat food", owner_found="False"),
+        wrong("Q13", "duplicate", "Nital Sunday", owner_listed="False"),  # never searched
+        wrong("Q19", "duplicate", "Mom reminder evening", owner_listed="True", searches="mother", owner_found="True"),
+        wrong("Q05", "wrong_agent", "Meera invoice 4821", owner_listed="False", searches="pnr", owner_found="True"),
+        wrong("N02", "wrong_agent", "Nital project budget reply", trace_url=""),
+        wrong("Q12", "duplicate", "New one", owner_listed="not recorded", searches="not recorded",
+              owner_found="not recorded", trace_url="not recorded"),
+        wrong("Q18", "error", "", owner_listed="False"),  # an error is not an answer
+    ])
+
+    start = lines.index("same_item wrong answers: 6")
+    assert lines[start + 1:start + 10] == [
+        "| request | agents | repeat | should go to | chose | owner listed? | searched for | owner found? | cause | trace |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+        f"| Q13 | 1000 | 1 | {QUERY['Q13']['owner']} | Nital Sunday | no | never | not searched | retrieval | https://lf/t1 |",
+        f"| Q16 | 1000 | 1 | {QUERY['Q16']['owner']} | Team retreat food | no | retreat food | no | retrieval | https://lf/t1 |",
+        "| N02 | 1000 | 1 | a new agent | Nital project budget reply | n/a | never | n/a | decision | none |",
+        f"| Q05 | 1000 | 1 | {QUERY['Q05']['owner']} | Meera invoice 4821 | no | pnr | yes | decision | https://lf/t1 |",
+        f"| Q12 | 1000 | 1 | {QUERY['Q12']['owner']} | New one | yes | not recorded | not recorded | decision "
+        "| not recorded |",  # same_item showed every agent
+        f"| Q19 | 1000 | 1 | {QUERY['Q19']['owner']} | Mom reminder evening | yes | mother | yes | decision | https://lf/t1 |",
+        "same_item causes: retrieval 2 (Q13 ×1, Q16 ×1); decision 4 (N02 ×1, Q05 ×1, Q12 ×1, Q19 ×1)",
+    ]
+
+
+def test_a_run_without_wrong_answers_has_no_table(report):
+    assert not any("wrong answers" in line for line in report(results()))
+
+
+def test_the_saved_short_list_wrong_answers_match_the_hand_analysis(saved):
+    """Issue #11 found these by hand: four requests cause all 15 wrong answers."""
+    assert starting(saved, "short_list causes: ") == (
+        "short_list causes: retrieval 8 (Q13 ×2, Q16 ×6); decision 7 (N02 ×6, Q19 ×1)")
+
+
+def test_each_run_is_named_with_its_config_version(report):
+    lines = report(results(run_id="same_item-20261216T090000-abc1234", config_version="111111111111",
+                            model="muse-spark-1.3", model_returned="muse-spark-1.3"))
+    assert "same_item runs: same_item-20261216T090000-abc1234 (config 111111111111)" in lines
+    assert not [line for line in lines if "model_returned" in line]
+
+
+def test_it_warns_when_the_provider_answered_with_another_model(report):
+    rows = results(model="muse-spark-1.3", model_returned="muse-spark-1.3")
+    rows[3] = {**rows[3], "model_returned": "muse-spark-1.2"}
+    [warning] = [line for line in report(rows) if "model_returned" in line]
+    assert warning == "Warning: same_item asked for muse-spark-1.3, but 1 rows have model_returned muse-spark-1.2"

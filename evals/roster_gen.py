@@ -44,15 +44,17 @@ def filler_names(seed: int) -> list[str]:
     return names
 
 
-def make_world(n: int, data_dir: Path, seed: int) -> list[str]:
+def make_world(n: int, data_dir: Path, seed: int, queries: dict | None = None) -> list[str]:
     """Write ``n`` agents under ``data_dir/execution_agents`` and return their names, oldest first.
 
     Query owners are never among the ``RECENT`` newest agents. A world too small for
-    every owner keeps the edited agent and a seeded sample of the others.
+    every owner keeps the edited agent and a seeded sample of the others. The owners come
+    from ``queries``, a loaded queries file, by default ``QUERIES``.
     """
+    queries = queries or QUERIES
     rng = random.Random(seed)
-    tasks = {owner["name"]: [owner["first_task"]] for owner in QUERIES["owner_agents"]}
-    edited = QUERIES["edited_agent"]
+    tasks = {owner["name"]: [owner["first_task"]] for owner in queries["owner_agents"]}
+    edited = queries["edited_agent"]
     tasks[edited["name"]] += edited["later_tasks"]
 
     others = [name for name in tasks if name != edited["name"]]

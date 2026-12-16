@@ -163,6 +163,22 @@ def resolve_release() -> Optional[str]:
         return None
 
 
+def uncommitted_files() -> List[Path]:
+    """Files a commit would not hold as they are now: changed tracked files, and untracked files git does not ignore."""
+
+    status = subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        cwd=_REPO_ROOT, capture_output=True, text=True, timeout=10, check=True,
+    ).stdout
+    entries, paths = iter(status.split("\0")), []
+    for entry in entries:
+        if entry:
+            paths.append(Path(_REPO_ROOT) / entry[3:])
+            if entry[0] in "RC":
+                next(entries)  # the path it was renamed or copied from
+    return paths
+
+
 def capture_content() -> bool:
     """True when the opt-in content flag is on and we are not in production."""
 

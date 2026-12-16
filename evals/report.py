@@ -38,7 +38,9 @@ def main(path: Path = RESULTS_DIR) -> None:
         ours = [row for row in rows if row["experiment"] == name]
         for queries in sorted({row["queries"] for row in ours}, key=lambda queries: queries != MAIN_QUERIES):
             print_queries(name, queries, [row for row in ours if row["queries"] == queries])
+        print_runs(name, ours)
     print_versions(names, rows)
+    print_models(names, rows)
 
 
 def print_queries(name: str, queries: str, rows: list[dict]) -> None:
@@ -46,7 +48,9 @@ def print_queries(name: str, queries: str, rows: list[dict]) -> None:
     if not expected:  # nothing to judge, such as the held-out new tasks
         answered = [row for row in rows if row["outcome"] != "error"]
         right = sum(row["outcome"] == "correct" for row in answered)
-        print(f"{name} {queries}: right {right}/{len(answered)}  errors {len(rows) - len(answered)}\n")
+        print(f"{name} {queries}: right {right}/{len(answered)}  errors {len(rows) - len(answered)}")
+        print_wrong_answers(f"{name} {queries}", rows)
+        print()
         return
     counts = {}
     for size in sorted({*LIVE["agents"], *(int(row["agents"]) for row in rows)}):
@@ -69,6 +73,7 @@ def print_queries(name: str, queries: str, rows: list[dict]) -> None:
     if looked:
         found = sum(row["owner_found"] == "True" for row in looked)
         print(f"{name} search: found the right agent in {found} of {len(looked)} existing-task runs that searched")
+    print_wrong_answers(name, rows)
     print()
 
 
@@ -143,6 +148,73 @@ def why_duplicated(row: dict) -> str | None:
     if not searched(row):
         return REASONS[3]
     return REASONS[1] if row["owner_found"] == "True" else REASONS[2]
+
+
+CAUSES = ["retrieval", "decision", "unknown"]
+
+
+SHOWS_EVERY_AGENT = {"baseline", "same_item", "stricter_rule"}  # so the owner was listed, though not saved
+
+
+def owner_listed(row: dict) -> str:
+    if row["owner_listed"] == NOT_RECORDED and row.get("experiment") in SHOWS_EVERY_AGENT:
+        return "True"
+    return row["owner_listed"]
+
+
+def cause(row: dict) -> str:
+    """Why a request went to the wrong agent: the right one never reached the router (retrieval), or it did and the
+    router chose another (decision). A new task sent to an existing agent had nothing to find, so it is a decision."""
+    if not row["owner"] or "True" in (owner_listed(row), row["owner_found"]):
+        return "decision"
+    if NOT_RECORDED in (row["owner_listed"], row["owner_found"], row["searches"]):
+        return "unknown"
+    return "retrieval"
+
+
+def yes_no(value: str, missing: str) -> str:
+    return {"True": "yes", "False": "no", "": missing}.get(value, value)
+
+
+def print_wrong_answers(label: str, rows: list[dict]) -> None:
+    """Every wrong answer, with what the router had seen and a link to its trace, so each can be checked by hand."""
+    wrong = sorted((row for row in rows if row["outcome"] not in ("correct", "error")),
+                   key=lambda row: (CAUSES.index(cause(row)), row["id"], int(row["agents"]), int(row["repeat"])))
+    if not wrong:
+        return
+    print(f"{label} wrong answers: {len(wrong)}")
+    print("| request | agents | repeat | should go to | chose | owner listed? | searched for | owner found? | cause | trace |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
+    for row in wrong:
+        new = not row["owner"]
+        cells = [row["id"], row["agents"], row["repeat"], row["owner"] or "a new agent", row["chosen"] or "(none)",
+                 "n/a" if new else yes_no(owner_listed(row), "n/a"),
+                 {"": "never"}.get(row["searches"], row["searches"].replace(" || ", "; ")),
+                 "n/a" if new else yes_no(row["owner_found"], "not searched"),
+                 cause(row), row.get("trace_url") or "none"]
+        print("| " + " | ".join(str(cell).replace("|", "/") for cell in cells) + " |")
+    groups = Counter((cause(row), row["id"]) for row in wrong)
+    print(f"{label} causes: " + "; ".join(
+        f"{reason} {sum(n for (c, _), n in groups.items() if c == reason)} ("
+        + ", ".join(f"{query_id} ×{n}" for (c, query_id), n in sorted(groups.items()) if c == reason) + ")"
+        for reason in CAUSES if any(c == reason for c, _ in groups)))
+
+
+def print_runs(name: str, rows: list[dict]) -> None:
+    """Each run with its config_version, whose manifest says exactly what the router was sent."""
+    runs = dict.fromkeys((row.get("run_id", NOT_RECORDED), row.get("config_version", NOT_RECORDED)) for row in rows)
+    shown = [NOT_RECORDED if run == NOT_RECORDED else f"{run} (config {version})" for run, version in runs]
+    print(f"{name} runs: " + ", ".join(shown) + "\n")
+
+
+def print_models(names: list[str], rows: list[dict]) -> None:
+    """The model is pinned, but the provider names the one that answered; a different one means another router."""
+    for name in names:
+        other = Counter((row.get("model"), row.get("model_returned")) for row in rows if row["experiment"] == name
+                        and NOT_RECORDED not in (row.get("model"), row.get("model_returned"))
+                        and row.get("model_returned") and row.get("model_returned") != row.get("model"))
+        for (asked, answered), number in sorted(other.items()):
+            print(f"Warning: {name} asked for {asked}, but {number} rows have model_returned {answered}")
 
 
 def print_versions(names: list[str], rows: list[dict]) -> None:

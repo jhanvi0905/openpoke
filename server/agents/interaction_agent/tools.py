@@ -282,14 +282,18 @@ def search_agents(query: str) -> ToolResult:
     """Return the agents that best match ``query``."""
     if not isinstance(query, str) or not query.strip():
         return ToolResult(success=False, payload={"error": "query must not be empty"})
-    return ToolResult(success=True, payload={"agents": [asdict(card) for card in search_cards(query)]})
+    cards, method = search_cards(query)
+    return ToolResult(
+        success=True, payload={"agents": [asdict(card) for card in cards]}, trace_info={"search_method": method}
+    )
 
 
 # Tracing only: what a search found, told apart from one that failed
 def describe_search(result: ToolResult) -> Dict[str, Any]:
     """Names only: an agent's purpose and status are private text, and so is the query."""
     found = [agent["name"] for agent in result.payload["agents"]] if result.success else []
-    return {"success": result.success, "agents_found": found}
+    method = (result.trace_info or {}).get("search_method") if result.success else None
+    return {"success": result.success, "agents_found": found, "search_method": method}
 
 
 # Tracing only: how the router could know the agent it chose

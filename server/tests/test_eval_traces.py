@@ -5,6 +5,7 @@ import json
 import pytest
 
 from server import observability
+from server.services.execution import agent_search
 from server.services.execution import get_execution_agent_logs
 from test_eval_run import GREET, OWNER, pick, read, router, run, script, search  # noqa: F401
 from test_tracing import _by_name, _meta, exporter  # noqa: F401  (in-memory Langfuse client)
@@ -96,7 +97,7 @@ def test_searches_are_sent_with_their_synthetic_queries(traced):
     first, second = _meta(routing, "searches")
     assert _meta(routing, "search_count") == 2
     assert (first["query"], first["success"], first["agents_found"][0]) == ("bangalore flight booking", True, OWNER)
-    assert second == {"query": "zebra", "success": True, "agents_found": []}
+    assert second == {"query": "zebra", "success": True, "agents_found": [], "search_method": "bm25"}
 
 
 def test_no_dispatch_leaves_the_choice_empty(traced):
@@ -135,3 +136,45 @@ def test_the_router_prompt_can_use_what_each_agent_has_done(run, tmp_path):  # n
     """A prompt that shows agents' tasks must find them, or it would be scored on blanks."""
     run("baseline", "--sizes", 100, "--repeats", 1, "--ids", "Q18", "--max-requests", 1, "--out", tmp_path / "out.csv")
     assert "Bangalore flight" in get_execution_agent_logs().load_transcript(OWNER)
+
+
+@pytest.mark.parametrize("name, method", [("short_list", "bm25"), ("embedding_search", "embedding")])
+def test_a_trace_says_which_method_ranked_the_list_and_each_search(traced, monkeypatch, name, method):
+    monkeypatch.setattr(agent_search, "_model_embedder", lambda: lambda texts: [[1.0]] * len(texts))
+    routing, _, _ = traced(name, search("catering"), pick(UNLISTED), query="Q16")
+    assert _meta(routing, "search_method") == method
+    assert [found["search_method"] for found in _meta(routing, "searches")] == [method]
+
+
+def test_a_paid_run_by_meaning_refuses_to_start_without_the_model(run, router, tmp_path, monkeypatch):
+    """Else it would pay for a BM25 run and call it embeddings."""
+    def cannot_load():
+        raise ImportError("No module named 'fastembed'")
+
+    monkeypatch.setattr(agent_search, "_model_embedder", cannot_load)
+    with pytest.raises(SystemExit, match="requirements-search.txt"):
+        run("embedding_search", "--sizes", 100, "--repeats", 1, "--ids", "Q18", "--max-requests", 1,
+            "--out", tmp_path / "out.csv")
+    assert router.sent == []
+
+
+def test_each_row_links_to_its_trace(traced, exporter, tmp_path):  # noqa: F811
+    exporter[1]._project_id = "project-1"  # the SDK asks the API for it once; there is no API here
+    routing, _, _ = traced("baseline", GREET, pick(OWNER))
+
+    [row] = read(tmp_path / "out.csv")
+    assert row["trace_url"] == f"http://127.0.0.1:9/project/project-1/traces/{routing.context.trace_id:032x}"
+
+
+def test_a_row_without_a_trace_has_no_link(run, router, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(observability, "_client", observability._NoopLangfuse())  # Langfuse could not start
+    run("baseline", "--sizes", 100, "--repeats", 1, "--ids", "Q18", "--max-requests", 1, "--out", tmp_path / "out.csv")
+    [row] = read(tmp_path / "out.csv")
+    assert row["trace_url"] == ""
+
+
+def test_each_trace_names_its_run_and_config(traced, tmp_path):
+    routing, _, _ = traced("baseline", GREET, pick(OWNER))
+
+    [row] = read(tmp_path / "out.csv")
+    assert {f"run:{row['run_id']}", f"config:{row['config_version']}"} <= set(routing.attributes[TAGS])

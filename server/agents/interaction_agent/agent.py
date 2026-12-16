@@ -51,10 +51,11 @@ def _render_conversation_history(transcript: str) -> str:
 
 
 class ActiveAgents(NamedTuple):
-    """The rendered list, and the names of the agents it shows."""
+    """The rendered list, the names of the agents it shows, and the method that ranked them (None: not ranked)."""
 
     text: str
     names: List[str]
+    search_method: Optional[str] = None
 
 
 # Format currently active execution agents into XML tags for LLM awareness
@@ -78,14 +79,14 @@ def render_active_agents(latest_text: str) -> ActiveAgents:
 
 
 def _render_shortlist(latest_text: str) -> ActiveAgents:
-    cards, hidden = shortlist_agents(latest_text)
+    cards, hidden, method = shortlist_agents(latest_text)
     lines = [_render_card(card) for card in cards]
     if hidden:
         lines.append(
             f"{hidden} more {'agent is' if hidden == 1 else 'agents are'} not shown. If this request may continue "
             "earlier work and no agent listed above fits, call search_agents before creating a new agent."
         )
-    return ActiveAgents("\n".join(lines), [card.name for card in cards])
+    return ActiveAgents("\n".join(lines), [card.name for card in cards], method)
 
 
 def _render_card(card: AgentCard) -> str:
