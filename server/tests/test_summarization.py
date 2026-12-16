@@ -50,3 +50,27 @@ def test_summarizer_uses_its_own_timeout(conversation, monkeypatch):
 
     assert asyncio.run(summarize_conversation()) is True
     assert timeouts == [180.0]
+
+
+def test_failed_summarization_keeps_the_saved_summary(conversation, monkeypatch):
+    log, working_memory = conversation
+
+    async def summarize(**_: Any):
+        return _final("first summary")
+
+    async def fail(**_: Any):
+        raise OpenRouterError("OpenRouter request failed: ReadTimeout")
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", summarize)
+    for n in range(3):
+        log.record_user_message(f"message {n}")
+    asyncio.run(summarize_conversation())
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", fail)
+    for n in range(3, 6):
+        log.record_user_message(f"message {n}")
+    with pytest.raises(OpenRouterError):
+        asyncio.run(summarize_conversation())
+
+    after = working_memory.load_summary_state()
+    assert (after.summary_text, after.last_index) == ("first summary", 1)
