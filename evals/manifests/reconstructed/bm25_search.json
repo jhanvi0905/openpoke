@@ -176,7 +176,7 @@
   "environment": null,
   "config_version": "840c458a2d48",
   "reconstructed": true,
-  "tag": "none yet",
+  "tag": "exp/bm25_search",
   "langfuse_tags": [
     "arm:ask-v1"
   ],

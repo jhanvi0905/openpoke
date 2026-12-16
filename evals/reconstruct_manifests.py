@@ -37,9 +37,9 @@ UNCOMMITTED = ("the run's code was not committed (release b0bc010-dirty). The co
 RUNS = {
     "baseline": dict(commit="aea0d9e", tag="exp/baseline", queries="routing_queries", max_calls=3,
                      tags=["arm:baseline"], gaps=["max_calls was 3; it never used more than 2"]),
-    "bm25_search": dict(commit="6101996", tag="none yet", queries="routing_queries", max_calls=8,
+    "bm25_search": dict(commit="6101996", tag="exp/bm25_search", queries="routing_queries", max_calls=8,
                         tags=["arm:ask-v1"], gaps=[UNCOMMITTED, OLD_RECENT, OLD_BM25]),
-    "stricter_rule": dict(commit="6101996", tag="none yet", queries="routing_queries", max_calls=8,
+    "stricter_rule": dict(commit="6101996", tag="exp/stricter_rule", queries="routing_queries", max_calls=8,
                           tags=["arm:rule-only-v1"], gaps=[UNCOMMITTED]),
     "same_item": dict(commit="f4cc6e0", tag="exp/same_item", queries="routing_queries", max_calls=8, tags=[],
                       gaps=["not traced in Langfuse", "model and model_returned were not saved"]),

@@ -156,7 +156,7 @@
   "environment": null,
   "config_version": "4ae56b4a2fa8",
   "reconstructed": true,
-  "tag": "none yet",
+  "tag": "exp/stricter_rule",
   "langfuse_tags": [
     "arm:rule-only-v1"
   ],
