@@ -8,6 +8,7 @@ import json
 import os
 import re
 import runpy
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 import itertools
@@ -343,8 +344,6 @@ def test_a_paid_run_may_follow_one_whose_results_and_manifest_are_not_committed_
 
 
 def test_uncommitted_files_are_changed_tracked_files_and_untracked_files_git_does_not_ignore(tmp_path, monkeypatch):
-    import subprocess
-
     def git(*args):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=tmp_path, check=True,
                        capture_output=True)
@@ -532,3 +531,16 @@ def test_a_stopped_run_keeps_the_requests_it_already_routed(router, monkeypatch,
         runner.cli(["baseline", "--sizes", "100", "--repeats", "1", "--ids", "Q05", "Q18", "--max-requests", "2",
                     "--out", str(out)])
     assert [(r["id"], r["outcome"]) for r in read(out)] == [("Q05", "correct")]
+
+
+@pytest.mark.parametrize("env, expected", [
+    ({}, "muse-spark-1.3 https://api.meta.ai/v1 0"),
+    ({"EVAL_MODEL": "claude-sonnet-5-5", "EVAL_BASE_URL": "https://api.anthropic.com/v1", "EVAL_TEMPERATURE": "default"},
+     "claude-sonnet-5-5 https://api.anthropic.com/v1 None"),
+])
+def test_the_router_model_and_provider_can_be_set_and_default_to_the_pinned_one(env, expected):
+    """In a fresh process, because the runner reads them at import."""
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("EVAL_")}
+    done = subprocess.run([sys.executable, "-c", "import evals.run as r; print(r.MODEL, r.BASE_URL, r.TEMPERATURE)"],
+                          cwd=EVALS_DIR.parent, env={**clean, **env}, capture_output=True, text=True, check=True)
+    assert done.stdout.split("\n")[-2] == expected

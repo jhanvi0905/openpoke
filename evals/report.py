@@ -5,6 +5,7 @@
 A target is "open" while requests without an answer could still decide it.
 """
 
+import sys
 from collections import Counter
 from pathlib import Path
 from statistics import mean, median
@@ -301,4 +302,4 @@ def print_versions(names: list[str], rows: list[dict]) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else RESULTS_DIR)  # another folder, such as results/claude-sonnet-5-5
