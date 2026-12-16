@@ -5,8 +5,8 @@ Date: 2026-12-16. Status: accepted. Follows [ADR 3](0003-find-agents-by-embeddin
 ## Decision
 
 - **ADR 3's default is confirmed.** `ROUTER_ROSTER=shortlist` with `ROUTER_SEARCH=embedding` meets the paired target at both sizes. It got fewer requests wrong than the baseline, sent fewer new tasks to old agents, and made no duplicates.
-- **`explicit_choice` is not adopted.** Its answers match `embedding_search`'s on every request but one repeat of F34, which both got wrong. Its first prompt is about 75 tokens longer. Nothing was left for it to fix.
-- **Wrong reuse is still the costlier error, but less costly than ADR 3 assumed.** 1 of 9 misroutes led to a wrong answer, and it was a new task sent to an old agent.
+- **`explicit_choice` is not adopted.** As scored, its outcomes match `embedding_search`'s on all 74 rows. But it named 5 of its 16 new agents literally "NEW". The app would create the first one and send each later "NEW" request to it: wrong reuse, the error ADR 3 counts as worst. Its first prompt is also about 75 tokens longer.
+- **The run could not tell the two misroutes apart by cost.** 1 of 9 misroutes led to a wrong answer. It was a new task sent to an old agent (1 of 6), against 0 of 3 duplicates. One event cannot separate them, so ADR 3's ranking of the two errors stands on its reasons, not on this measurement.
 
 ## What ran
 
@@ -14,7 +14,7 @@ The 37 fresh requests of [#28](https://github.com/jhanvi0905/openpoke/issues/28)
 
 1. `baseline`: the full list.
 2. `embedding_search`: the short list ranked by embeddings, which is ADR 3's default.
-3. `explicit_choice`: `embedding_search`, plus a rule to pick exactly one listed agent, or NEW with a one-line reason. Between the list and the request, the router also sees the 3 past routing decisions most similar to the request, always with at least one reuse and one NEW. These come from the 47 labelled requests already routed in `evals/results`. U11, U17 and Q19 are left out because ADR 3 found their labels faulty or unclear. ([`explicit_choice.py`](../../evals/experiments/explicit_choice.py))
+3. `explicit_choice`: `embedding_search`, plus a rule to pick exactly one listed agent, or NEW with a one-line reason. Between the list and the request, the router also sees the 3 past routing decisions most similar to the request, always with at least one reuse and one NEW. These come from the 47 requests already routed in `evals/results`, with their labelled right answers, not the router's own past answers. U11, U17 and Q19 are left out because ADR 3 found their labels faulty or unclear. ([`explicit_choice.py`](../../evals/experiments/explicit_choice.py))
 
 ## Result
 
@@ -32,8 +32,10 @@ Each request scored by its single run:
 
 None of the three searched and then chose nothing. Every wrong answer was the router's decision: for each existing task, the right agent was listed.
 
-- **Baseline, 7 wrong:** F34 and F35 at both sizes, new tasks sent to "Alex Chen catering" and "Priya overdue invoice". Duplicates: F23 at both sizes, and F21 at 1,000.
+- **Baseline, 7 wrong answers:** 4 wrong by the paired target, F34 and F35 at both sizes, which are new tasks sent to "Alex Chen catering" and "Priya overdue invoice". The other 3 are duplicates, which the target only reports: F23 at both sizes, and F21 at 1,000.
 - **Both short lists, 1 wrong:** F34 at 100 agents, new March catering quotes sent to "Alex Chen catering". `embedding_search` searched for the new quotes first, then chose it anyway.
+
+**Agents named "NEW".** `explicit_choice` dispatched to an agent named "NEW" for F30, F31, F33 and F37 at 100 agents, and for F32 at 1,000. The runner scores each one on its own, against the agents in the world, so all 5 count as correct. In the app, routing runs one turn after another, so at 100 agents F30 would create "NEW" and the next 3 would reuse it. The rule said "choose NEW" without saying the new agent needs its own name. It was not reworded and run again, because #27 allows no tuning after a run. The `NEW: <reason>` line was not saved either: the results keep only the router's last message.
 
 ## Execution check: what a misroute costs
 
@@ -49,7 +51,7 @@ Each of the 9 misroutes was sent to the agent the router chose, with that agent'
 ## Limits
 
 - **One repeat, on one router model.** With wrong counts of 0 to 2, one more or one fewer wrong answer would change the picture. The app's `claude-sonnet-4` is [#30](https://github.com/jhanvi0905/openpoke/issues/30).
-- **`explicit_choice` was tested at a ceiling.** `embedding_search` got 73 of 74 right, so this run could not show a gain. It would need harder requests or a weaker router.
+- **`explicit_choice` was tested at a ceiling.** `embedding_search` got 73 of 74 right, so this run could not show a gain. It would need harder requests or a weaker router, and a rule that gives a new agent its own name.
 - **The past decisions are close to the answers.** For example, Q20's sushi request is an example for F27. A real user's past decisions would be just as close, but this is easier than a user's first week.
 - **The execution check judges only the first reply.** No tool really runs, and synthetic histories are one sentence long. Real, longer histories may pull harder toward the old task. The agent got the request text, not the router's own instructions, which the results do not save.
 - **The check is small.** It covers 9 misroutes, 7 of them the baseline's, judged by the same model family.
