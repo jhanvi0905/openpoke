@@ -85,6 +85,7 @@ def router(monkeypatch):
     monkeypatch.setattr(observability, "_client", observability._client or observability._NoopLangfuse())
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-dummy")
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-dummy")
+    monkeypatch.setattr(observability, "uncommitted_files", lambda: [])  # a paid run refuses uncommitted code
     yield state
     os.environ.clear()
     os.environ.update(environ)
@@ -311,6 +312,49 @@ def test_a_paid_run_needs_langfuse_set_up(run, router, tmp_path, monkeypatch):
         run("baseline", *ONE, "--out", tmp_path / "out.csv")
     assert router.sent == []
     assert run("baseline", "--practice") == []  # practice is never traced, so it needs no Langfuse
+
+
+def test_a_paid_run_refuses_code_that_is_not_committed(run, router, tmp_path, monkeypatch):
+    """Each row records the commit it tested, so that commit must hold all the code that ran."""
+    out = tmp_path / "out.csv"
+    changed = [observability._REPO_ROOT / "evals" / "run.py", observability._REPO_ROOT / "evals" / "experiments" / "idea.py"]
+    monkeypatch.setattr(observability, "uncommitted_files", lambda: changed)
+    with pytest.raises(SystemExit, match=r"evals/run\.py, evals/experiments/idea\.py\. Commit them first"):
+        run("baseline", *ONE, "--out", out)
+    assert router.sent == [] and not out.exists()
+    assert run("baseline", "--practice") == []  # a practice run saves nothing, so it may test uncommitted code
+
+
+def test_a_paid_run_may_add_to_its_own_uncommitted_results_file(run, router, tmp_path, monkeypatch):
+    out = tmp_path / "out.csv"
+    monkeypatch.setattr(observability, "uncommitted_files", lambda: [out.resolve()])
+    run("baseline", *ONE, "--out", out)
+    assert len(read(out)) == 1
+
+
+def test_uncommitted_files_are_changed_tracked_files_and_untracked_files_git_does_not_ignore(tmp_path, monkeypatch):
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=tmp_path, check=True,
+                       capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / ".gitignore").write_text("ignored.txt\n")
+    (tmp_path / "kept.py").write_text("a = 1\n")
+    (tmp_path / "edited.py").write_text("a = 1\n")
+    git("add", ".")
+    git("commit", "-qm", "start")
+    (tmp_path / "edited.py").write_text("a = 2\n")
+    (tmp_path / "ignored.txt").write_text("x")
+    (tmp_path / "new dir").mkdir()
+    (tmp_path / "new dir" / "new file.py").write_text("")
+    monkeypatch.setattr(observability, "_REPO_ROOT", tmp_path)
+
+    assert sorted(observability.uncommitted_files()) == [tmp_path / "edited.py", tmp_path / "new dir" / "new file.py"]
+    git("add", "-A")
+    git("commit", "-qm", "all")
+    assert observability.uncommitted_files() == []
 
 
 def test_the_requests_come_from_gates_yaml(run, tmp_path):

@@ -287,6 +287,19 @@ def check_model(experiment: experiments.Experiment) -> None:
                          "Install it with pip install -r server/requirements-search.txt, or use --practice.")
 
 
+def check_committed(out: Path) -> None:
+    """Each row records the commit it tested, so a paid run must not test code that commit does not hold."""
+    try:
+        changed = observability.uncommitted_files()
+    except Exception as exc:
+        raise SystemExit(f"Could not ask git whether the code is committed ({exc}). Run from a git checkout.")
+    changed = [path for path in changed if path.resolve() != out.resolve()]  # adding rows to it is the point
+    if changed:
+        names = ", ".join(os.path.relpath(path, observability._REPO_ROOT) for path in changed)
+        raise SystemExit(f"These files are not committed: {names}. Commit them first, so the results can name the "
+                         "code that made them; or use --practice.")
+
+
 def app_version() -> dict:
     """The app under every experiment. Call it with the app's default settings."""
     commit = observability.resolve_release() or os.getenv("LANGFUSE_RELEASE") or "unknown"
@@ -302,6 +315,8 @@ async def main(args: argparse.Namespace) -> None:
     if not args.practice and not observability._keys_configured():
         raise SystemExit("Langfuse is not set up, and every paid run is traced. Set its keys in .env, or use --practice.")
     args.out = args.out or results_file.RESULTS_DIR / f"{args.experiment}.csv"
+    if not args.practice:
+        check_committed(args.out)
     if args.practice:
         args.out = Path(tempfile.mkdtemp(dir=WORK_DIR)) / "practice.csv"
         observability.set_langfuse_client(observability._NoopLangfuse())
