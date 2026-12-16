@@ -8,6 +8,7 @@ import pytest
 
 from evals import execution_check
 from evals.results_file import COLUMNS, append
+from server import observability
 from server.openrouter_client import client as llm_client
 from server.services.execution import log_store
 
@@ -35,6 +36,7 @@ def model(monkeypatch):
     monkeypatch.setattr(llm_client, "_post_chat_completion", answer)
     monkeypatch.setattr(asyncio, "sleep", lambda _: sleep(0))
     monkeypatch.setattr(log_store, "_execution_agent_logs", log_store._execution_agent_logs)  # the check points it at its worlds
+    monkeypatch.setattr(observability, "uncommitted_files", lambda: [])  # a paid check refuses uncommitted code
     return state
 
 
@@ -104,3 +106,11 @@ def test_an_unclear_verdict_is_saved_as_unjudged(results, tmp_path, model):
     rows = check(results, tmp_path / "check.csv", "--max-requests", 2)
 
     assert {row["verdict"] for row in rows} == {"unjudged"}
+
+
+def test_a_paid_check_refuses_code_that_is_not_committed(results, tmp_path, model, monkeypatch):
+    monkeypatch.setattr(observability, "uncommitted_files", lambda: [observability._REPO_ROOT / "evals" / "run.py"])
+
+    with pytest.raises(SystemExit, match="not committed: evals/run.py"):
+        check(results, tmp_path / "check.csv", "--max-requests", 2)
+    assert model.sent == []

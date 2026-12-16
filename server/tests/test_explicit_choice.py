@@ -1,10 +1,12 @@
 """explicit_choice: the router picks one listed agent or NEW, with similar past routing decisions as examples."""
 
+import json
 import re
 import zlib
 
 import pytest
 
+from evals import manifest
 from evals.experiments import explicit_choice
 from evals.results_file import RESULTS_DIR, load
 from server.services.execution import agent_search
@@ -61,5 +63,13 @@ def test_examples_are_labelled_requests_already_routed_and_never_faulty_or_fresh
     routed = {(row["queries"], row["id"]) for path in RESULTS_DIR.glob("*.csv") for row in load(path)}
 
     assert {(queries, query["id"]) for queries, query in explicit_choice.PAST} <= routed
-    assert not {query["id"] for _, query in explicit_choice.PAST} & {"U11", "U17", "Q19"}
+    assert not {query["id"] for _, query in explicit_choice.PAST} & explicit_choice.FAULTY
     assert "fresh_requests" not in {queries for queries, _ in explicit_choice.PAST}
+
+
+def test_the_manifest_records_how_the_examples_are_chosen(run, tmp_path):
+    run("explicit_choice", *FRESH, "--ids", "F30", "--out", tmp_path / "out.csv")
+    written = [json.loads(path.read_text()) for path in manifest.MANIFESTS_DIR.glob("explicit_choice-*.json")
+               if not path.name.endswith(".done.json")]
+
+    assert written and all("def past_decisions" in run["config"]["examples"] for run in written)

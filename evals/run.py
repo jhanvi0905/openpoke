@@ -355,6 +355,7 @@ def run_manifest(args: argparse.Namespace, experiment: experiments.Experiment, c
              "started_at": started.isoformat(), "requests_planned": planned},
         commit=commit,
         config={"model": MODEL, "system_prompt": system, "tools": tools,
+                **({"examples": inspect.getsource(inspect.getmodule(experiment.examples))} if experiment.examples else {}),
                 "settings": {"router_roster": settings.router_roster, "router_search": settings.router_search,
                              "max_calls": MAX_CALLS, "parallel": PARALLEL, "attempts": ATTEMPTS,
                              "temperature": TEMPERATURE}},

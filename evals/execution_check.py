@@ -20,7 +20,7 @@ import yaml
 
 from evals import report
 from evals.results_file import RESULTS_DIR, final, load
-from evals.run import MODEL, PARALLEL, WORK_DIR, ask
+from evals.run import MODEL, PARALLEL, WORK_DIR, ask, check_committed
 from evals.roster_gen import QUERIES, make_world
 from server import observability
 from server.agents.execution_agent.agent import ExecutionAgent
@@ -72,30 +72,26 @@ def verdict_of(response: dict) -> tuple[str, str]:
 
 
 def judge_prompt(row: dict, request: str, action: str) -> str:
-    right = TASKS.get(row["owner"], "none: this is a new task") if row["owner"] else "none: this is a new task"
+    right = TASKS.get(row["owner"], "none: this is a new task")
     ran = TASKS.get(row["chosen"], "none: a new agent")
     return (f"Request: {request}\nEarlier work this request continues: {right}\n"
             f"History of the agent that ran it: {ran}\nThe agent's first reply:\n{action}")
 
 
 async def check_one(row: dict, request: str, slots: asyncio.Semaphore) -> dict:
-    out = {column: row.get(column, "") for column in COLUMNS} | {"model": MODEL}
+    checked = {column: row.get(column, "") for column in COLUMNS} | {"model": MODEL}
     async with slots:
-        return await run_and_judge(row, request, out)
-
-
-async def run_and_judge(row: dict, request: str, out: dict) -> dict:
-    try:
-        agent = ExecutionAgent(row["chosen"])
-        response = await ask([{"role": "user", "content": request}], agent.build_system_prompt_with_history(),
-                             get_tool_schemas(), f"execution-check-{row['agents']}-{row['repeat']}")
-        out["first_action"] = first_action(response["choices"][0]["message"])
-        judged = await ask([{"role": "user", "content": judge_prompt(row, request, out["first_action"])}], JUDGE,
-                           [], "execution-check-judge")
-        out["verdict"], out["why"] = verdict_of(judged)
-    except Exception as exc:  # keep the other rows; an error is reported, never judged
-        out["error"] = f"{type(exc).__name__}: {exc}"[:300]
-    return out
+        try:
+            agent = ExecutionAgent(row["chosen"])
+            response = await ask([{"role": "user", "content": request}], agent.build_system_prompt_with_history(),
+                                 get_tool_schemas(), f"execution-check-{row['agents']}-{row['repeat']}")
+            checked["first_action"] = first_action(response["choices"][0]["message"])
+            judged = await ask([{"role": "user", "content": judge_prompt(row, request, checked["first_action"])}],
+                               JUDGE, [], "execution-check-judge")
+            checked["verdict"], checked["why"] = verdict_of(judged)
+        except Exception as exc:  # keep the other rows; an error is reported, never judged
+            checked["error"] = f"{type(exc).__name__}: {exc}"[:300]
+    return checked
 
 
 def save(row: dict, out: Path) -> None:
@@ -125,6 +121,7 @@ async def main(args: argparse.Namespace) -> None:
     done = {key(row) for row in load(args.out) if not row["error"]} if args.out.exists() else set()
     todo = [row for row in misroutes(args.results) if key(row) not in done]
     if todo:
+        check_committed(args.out)
         if args.max_requests is None or len(todo) + len(done) > args.max_requests:
             raise SystemExit(f"{len(todo)} misroutes to check, 2 paid model calls each, and {len(done)} already "
                              f"checked. Allow it with --max-requests {len(todo) + len(done)}.")
