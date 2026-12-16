@@ -1,6 +1,6 @@
 """One file per experiment. Each says only how it differs from the app.
 
-An experiment can change four things: the fields of ``Experiment``. If an idea needs something
+An experiment can change five things: the fields of ``Experiment``. If an idea needs something
 else, extend the runner for every experiment in its own commit, and show that the existing
 experiments still send identical requests before testing the idea.
 """
@@ -31,6 +31,7 @@ class Experiment:
     agent_list: Callable[[], str] | None = None  # renders <active_agents>, from the app's own roster and logs
     tools: tuple[Tool, ...] = ()
     settings: dict = field(default_factory=dict)  # of server.config.Settings
+    examples: Callable[[str], str] | None = None  # for a request, text sent between <active_agents> and the request
 
 
 NAMES = sorted(path.stem for path in Path(__file__).parent.glob("*.py") if path.stem != "__init__")

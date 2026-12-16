@@ -75,6 +75,15 @@ def system_prompt(experiment: experiments.Experiment) -> str:
     return "\n".join(lines)
 
 
+def first_message(experiment: experiments.Experiment, text: str, listing: str) -> list:
+    """The router's first message: the app's, with the experiment's examples before the request."""
+    [message] = prepare_message_with_history(text, "", active_agents=listing)
+    if experiment.examples:
+        before, turn, request = message["content"].rpartition("\n\n<new_user_message>")
+        message = {**message, "content": f"{before}\n\n{experiment.examples(text)}{turn}{request}"}
+    return [message]
+
+
 async def ask(messages: list, system: str, tools: list, cache_key: str) -> dict:
     for attempt in range(ATTEMPTS):
         try:
@@ -418,7 +427,7 @@ async def main(args: argparse.Namespace) -> None:
             log_store._execution_agent_logs = log_store.ExecutionAgentLogStore(world / "execution_agents")
             lists = [agent_list(experiment, query["text"]) for query in queries]
             await asyncio.gather(*(
-                route_and_save(query, prepare_message_with_history(query["text"], "", active_agents=text), method,
+                route_and_save(query, first_message(experiment, query["text"], text), method,
                                n, repeat, known)
                 for query, (text, method) in zip(queries, lists)))
             print(f"{n} agents, repeat {repeat}: done", flush=True)
