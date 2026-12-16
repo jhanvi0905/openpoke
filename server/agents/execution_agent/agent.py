@@ -1,7 +1,7 @@
 """Execution Agent implementation."""
 
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Dict, List
 
 from ...services.execution import LogEntry, format_entries, get_execution_agent_logs
 from ...logging_config import logger
@@ -65,13 +65,11 @@ class ExecutionAgent:
         """
         Build the system prompt with this agent's past turns.
 
-        Requests are logged when dispatched, so the log also holds the current
-        request (sent as the user message) and any other request dispatched
-        with it. A request with nothing logged after it has not run yet, so it
-        is left out.
+        Built before this run logs its run line, so the current request, sent
+        as the user message, is never part of the history.
         """
         base_prompt = self.build_system_prompt()
-        turns = [turn for turn in self._log_store.load_turns(self.name) if not _is_unanswered_request(turn)]
+        turns = self._log_store.load_turns(self.name)
         if not turns:
             return base_prompt
         older, recent = turns[:-RECENT_TURNS], turns[-RECENT_TURNS:]
@@ -95,6 +93,11 @@ class ExecutionAgent:
             {"role": "user", "content": current_instruction}
         ]
 
+    # Log that a run started, after its prompt is built
+    def record_run(self, instructions: str) -> None:
+        """Record that this run started, with what it was asked."""
+        self._log_store.record_run(self.name, instructions)
+
     # Log the agent's final response to the execution log store
     def record_response(self, response: str) -> None:
         """Record agent's response to the log."""
@@ -108,13 +111,8 @@ class ExecutionAgent:
         self._log_store.record_tool_response(self.name, tool_name, result[:500])
 
 
-
 def _older_turns_note(turns: List[List[LogEntry]]) -> str:
     """Stands in for turns no longer shown: how many, since when, and the first entry."""
     first = turns[0][0]
-    return f"{len(turns)} earlier turns since {first[1]} are not shown. The first entry was:\n" + format_entries([first])
-
-
-def _is_unanswered_request(turn: List[LogEntry]) -> bool:
-    """A request with nothing logged after it: the current one, or one not yet run."""
-    return len(turn) == 1 and turn[0][0] == "agent_request"
+    since = f" since {first.timestamp}" if first.timestamp else ""
+    return f"{len(turns)} earlier turns{since} are not shown. The first entry was:\n" + format_entries([first])

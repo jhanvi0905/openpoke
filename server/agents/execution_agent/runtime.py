@@ -80,6 +80,7 @@ class ExecutionAgentRuntime:
         try:
             # Build system prompt with history
             system_prompt = self.agent.build_system_prompt_with_history()
+            self.agent.record_run(instructions)
             base_prompt = self.agent.build_system_prompt()
             history_chars = len(system_prompt) - len(base_prompt)
             helper_labels.set({**helper_labels.get(), "history_chars": history_chars})
