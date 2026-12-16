@@ -6,7 +6,7 @@ import re
 import threading
 from html import escape, unescape
 from pathlib import Path
-from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 
 from ...config import DATA_DIR
 from ...logging_config import logger
@@ -34,6 +34,18 @@ def _encode_payload(payload: str) -> str:
 def _decode_payload(payload: str) -> str:
     """Decode payload from storage."""
     return unescape(payload).replace("\\n", "\n")
+
+
+def format_entries(entries: Iterable[Tuple[str, str, str]]) -> str:
+    """Render (tag, timestamp, payload) entries as the transcript the agent reads."""
+    parts: List[str] = []
+    for tag, timestamp, payload in entries:
+        escaped = escape(payload, quote=False)
+        if timestamp:
+            parts.append(f"<{tag} timestamp=\"{timestamp}\">{escaped}</{tag}>")
+        else:
+            parts.append(f"<{tag}>{escaped}</{tag}>")
+    return "\n".join(parts)
 
 
 class LogVersion(NamedTuple):
@@ -165,14 +177,7 @@ class ExecutionAgentLogStore:
 
     def load_transcript(self, agent_name: str) -> str:
         """Load the full transcript for inclusion in system prompt."""
-        parts: List[str] = []
-        for tag, timestamp, payload in self.iter_entries(agent_name):
-            escaped = escape(payload, quote=False)
-            if timestamp:
-                parts.append(f"<{tag} timestamp=\"{timestamp}\">{escaped}</{tag}>")
-            else:
-                parts.append(f"<{tag}>{escaped}</{tag}>")
-        return "\n".join(parts)
+        return format_entries(self.iter_entries(agent_name))
 
     def load_recent(self, agent_name: str, limit: int = 10) -> list[tuple[str, str, str]]:
         """Load recent log entries."""
