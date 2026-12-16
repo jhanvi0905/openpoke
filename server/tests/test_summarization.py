@@ -74,3 +74,26 @@ def test_failed_summarization_keeps_the_saved_summary(conversation, monkeypatch)
 
     after = working_memory.load_summary_state()
     assert (after.summary_text, after.last_index) == ("first summary", 1)
+
+
+def test_router_history_stays_bounded_while_summarization_fails(conversation, monkeypatch):
+    from server.agents.interaction_agent.runtime import InteractionAgentRuntime
+
+    log, _ = conversation
+    router_inputs: List[str] = []
+
+    async def llm(*, messages, tools, **_: Any):
+        if not tools:
+            raise OpenRouterError("OpenRouter request failed: ReadTimeout")
+        router_inputs.append(messages[0]["content"])
+        return _final("")
+
+    monkeypatch.setattr(llm_client, "_post_chat_completion", llm)
+    for n in range(6):
+        log.record_user_message(f"message {n}")
+
+    asyncio.run(InteractionAgentRuntime().execute("newest"))
+
+    history = router_inputs[0]
+    assert "message 2" not in history
+    assert all(f"message {n}" in history for n in (3, 4, 5))

@@ -178,8 +178,13 @@ class WorkingMemoryLog:
                     except Exception:  # pragma: no cover - defensive cleanup
                         pass
 
-    def render_transcript(self, state: Optional[SummaryState] = None) -> str:
+    def render_transcript(
+        self, state: Optional[SummaryState] = None, max_entries: Optional[int] = None
+    ) -> str:
         snapshot = state or self.load_summary_state()
+        entries = snapshot.unsummarized_entries
+        if max_entries:
+            entries = entries[-max_entries:]
         parts: List[str] = []
 
         summary_text = (snapshot.summary_text or "").strip()
@@ -187,7 +192,7 @@ class WorkingMemoryLog:
             safe_summary = escape(summary_text, quote=False)
             parts.append(f"<conversation_summary>{safe_summary}</conversation_summary>")
 
-        for entry in snapshot.unsummarized_entries:
+        for entry in entries:
             safe_payload = escape(entry.payload, quote=False)
             if entry.timestamp:
                 parts.append(
