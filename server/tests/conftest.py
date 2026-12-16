@@ -74,3 +74,10 @@ def sent_prompts(monkeypatch):
     monkeypatch.setattr(client, "_post_chat_completion", answer)
     monkeypatch.setattr(get_settings(), "openrouter_api_key", "test-key")
     return sent
+
+
+def pytest_configure(config):
+    # The eval tests run `evals.run` through runpy after importing it, which warns once per call.
+    # It is harmless (PR #25, "Known limits"), and 100 copies hid the real result.
+    config.addinivalue_line(
+        "filterwarnings", "ignore:'evals.run' found in sys.modules:RuntimeWarning")

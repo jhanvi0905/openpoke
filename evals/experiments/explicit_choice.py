@@ -17,12 +17,12 @@ from html import escape
 import yaml
 
 from evals.experiments import Experiment
-from evals.roster_gen import EVALS_DIR
+from evals.roster_gen import REQUESTS_DIR
 from server.services.execution import agent_search
 
 FAULTY = {"U11", "U17", "Q19"}  # labels ADR 3 found faulty or unclear
 PAST = [(stem, query) for stem in ("routing_queries", "unseen_requests", "held_out_queries")
-        for query in yaml.safe_load((EVALS_DIR / f"{stem}.yaml").read_text(encoding="utf-8"))["queries"]
+        for query in yaml.safe_load((REQUESTS_DIR / f"{stem}.yaml").read_text(encoding="utf-8"))["queries"]
         if query["id"] not in FAULTY]
 SHOWN = 3
 

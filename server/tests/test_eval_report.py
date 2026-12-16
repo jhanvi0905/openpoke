@@ -231,7 +231,7 @@ def test_it_warns_when_the_provider_answered_with_another_model(report):
     assert warning == "Warning: same_item asked for muse-spark-1.3, but 1 rows have model_returned muse-spark-1.2"
 
 
-FRESH = yaml.safe_load((EVALS_DIR / "fresh_requests.yaml").read_text(encoding="utf-8"))["queries"]
+FRESH = yaml.safe_load((EVALS_DIR / "requests" / "fresh_requests.yaml").read_text(encoding="utf-8"))["queries"]
 PAIRED = "paired fresh_requests: embedding_search vs baseline, 100 agents:"
 
 

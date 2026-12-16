@@ -128,7 +128,7 @@ async def main(args: argparse.Namespace) -> None:
         observability.set_langfuse_client(observability._NoopLangfuse())  # not a routing run: keep it off the dashboards
         slots = asyncio.Semaphore(PARALLEL)
         texts = {query["id"]: query["text"] for query in yaml.safe_load(
-            (report.EVALS_DIR / f"{QUERIES_FILE}.yaml").read_text(encoding="utf-8"))["queries"]}
+            (report.REQUESTS_DIR / f"{QUERIES_FILE}.yaml").read_text(encoding="utf-8"))["queries"]}
         for agents, repeat in sorted({(int(row["agents"]), int(row["repeat"])) for row in todo}):
             world = Path(WORK_DIR) / f"check-{agents}-{repeat}"
             make_world(agents, world, seed=repeat)

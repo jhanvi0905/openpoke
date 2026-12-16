@@ -80,7 +80,7 @@ def test_the_rank_tables_list_the_requests_of_the_queries_file(agent_stores, tmp
 
 def test_the_check_rejects_u11_and_u17(agent_stores, tmp_path):
     """Issue #28: "address change" fillers outrank U11's owner, and U17 shares only "Nital" with its owner's history."""
-    unseen = yaml.safe_load((EVALS_DIR / "unseen_requests.yaml").read_text(encoding="utf-8"))
+    unseen = yaml.safe_load((EVALS_DIR / "requests" / "unseen_requests.yaml").read_text(encoding="utf-8"))
     problems = "\n".join(check(unseen, sizes=[1000], seeds=[1], methods=["bm25"], work_dir=tmp_path))
     assert "U11: by bm25, a filler outranks Priya overdue invoice: priya-address-change" in problems
     assert "U17: shares only a name with Nital weekend plans's history: nital" in problems
@@ -89,5 +89,5 @@ def test_the_check_rejects_u11_and_u17(agent_stores, tmp_path):
 
 def test_the_fresh_requests_pass_the_check(agent_stores, tmp_path):
     """Issue #28. Here by BM25 only, since tests never load the embedding model; `--check` also runs embeddings."""
-    fresh = yaml.safe_load((EVALS_DIR / "fresh_requests.yaml").read_text(encoding="utf-8"))
+    fresh = yaml.safe_load((EVALS_DIR / "requests" / "fresh_requests.yaml").read_text(encoding="utf-8"))
     assert check(fresh, sizes=[100, 1000], seeds=[1, 2, 3], methods=["bm25"], work_dir=tmp_path) == []
