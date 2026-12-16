@@ -6,6 +6,8 @@ Status update: [#20](https://github.com/jhanvi0905/openpoke/issues/20) wires the
 
 Status update, 2026-12-16: the live runs of [#22](https://github.com/jhanvi0905/openpoke/issues/22) missed the live targets, and so did the full list. The defaults become `ROUTER_ROSTER=shortlist` and `ROUTER_SEARCH=embedding`, as a stated exception to [#17](https://github.com/jhanvi0905/openpoke/issues/17)'s rule. See [Live runs](#live-runs-22) for why.
 
+Status update, 2026-12-16: the paired run of [#29](https://github.com/jhanvi0905/openpoke/issues/29) confirms the default. See [ADR 4](0004-keep-embeddings-after-the-paired-run.md).
+
 ## Decision
 
 Embeddings only, ranked by cosine similarity, is the method that gets paid live runs. Hybrid also passed the mark but missed Q13 in every world. BM25 stays the app's default until the live runs say otherwise.
