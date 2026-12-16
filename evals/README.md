@@ -11,6 +11,7 @@ These test which agent the router picks for a request (the live routing test, T5
 | Compare search methods offline, no API key needed | `python -m evals.compare_search --help` |
 | Targets, agent sizes and repeats | [gates.yaml](gates.yaml) |
 | The requests: the 24 every design used, 2 held out from spec #6, and 24 unseen ones for the next experiment (`--queries`) | [routing_queries.yaml](routing_queries.yaml), [held_out_queries.yaml](held_out_queries.yaml), [unseen_requests.yaml](unseen_requests.yaml) |
+| 37 fresh requests for the paired run, checked first (`--check`) | [fresh_requests.yaml](fresh_requests.yaml), `python -m evals.compare_search --queries evals/fresh_requests.yaml --check` |
 | What each experiment changes | [experiments/](experiments) |
 | Every answer the router gave | [results/](results), one file per experiment |
 | What was decided, and why | [docs/adr/](../docs/adr) |

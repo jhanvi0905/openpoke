@@ -86,3 +86,8 @@ def test_the_check_rejects_u11_and_u17(agent_stores, tmp_path):
     assert "U17: shares only a name with Nital weekend plans's history: nital" in problems
     assert "U01" not in problems
 
+
+def test_the_fresh_requests_pass_the_check(agent_stores, tmp_path):
+    """Issue #28. Here by BM25 only, since tests never load the embedding model; `--check` also runs embeddings."""
+    fresh = yaml.safe_load((EVALS_DIR / "fresh_requests.yaml").read_text(encoding="utf-8"))
+    assert check(fresh, sizes=[100, 1000], seeds=[1, 2, 3], methods=["bm25"], work_dir=tmp_path) == []
