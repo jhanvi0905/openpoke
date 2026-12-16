@@ -61,17 +61,17 @@ class ExecutionAgent:
         )
 
     # Combine base system prompt with this agent's past turns
-    def build_system_prompt_with_history(self, current_request: str) -> str:
+    def build_system_prompt_with_history(self) -> str:
         """
         Build the system prompt with this agent's past turns.
 
-        The app logs the current request before running it, but it is sent as the
-        user message, so it is left out here.
+        Requests are logged when dispatched, so the log also holds the current
+        request (sent as the user message) and any other request dispatched
+        with it. A request with nothing logged after it has not run yet, so it
+        is left out.
         """
         base_prompt = self.build_system_prompt()
-        turns = self._log_store.load_turns(self.name)
-        if turns and turns[-1] == [("agent_request", turns[-1][0][1], current_request)]:
-            turns.pop()  # the current request, not yet answered
+        turns = [turn for turn in self._log_store.load_turns(self.name) if len(turn) > 1]
         if not turns:
             return base_prompt
         older, recent = turns[:-RECENT_TURNS], turns[-RECENT_TURNS:]

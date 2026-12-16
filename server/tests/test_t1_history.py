@@ -48,3 +48,16 @@ def test_short_histories_are_shown_in_full(prompt_after):
 def test_current_request_appears_once(prompt_after, count):
     assert (prompt_after(count).count(CURRENT) > 1) == T1["current_request_duplicated"]
     assert CURRENT in prompt_after(count)
+
+
+def test_requests_not_yet_run_are_left_out(agent_stores, sent_prompts):
+    """Requests are logged when dispatched, so one dispatched in the same turn is already in the log."""
+    other = "Then send the final version to Nital."
+    logs = get_execution_agent_logs()
+    logs.record_request(NAME, CURRENT)
+    logs.record_request(NAME, other)
+    assert asyncio.run(ExecutionAgentRuntime(NAME).execute(CURRENT)).success
+    system, messages = sent_prompts[0]
+    prompt = "\n".join([system, *(message["content"] for message in messages)])
+    assert prompt.count(CURRENT) == 1
+    assert other not in prompt
