@@ -48,9 +48,25 @@ Each of the 9 misroutes was sent to the agent the router chose, with that agent'
 
 **1 of 9 misroutes (11%) gave a wrong answer.** The baseline sent F34 to "Alex Chen catering" at 100 agents. The agent then searched for the old offsite vegetarian options, not the new March quotes. The same case at 1,000 agents, and in both short lists, worked on the new request. In every other case, including Priya's new invoice 4977 sent to the agent for invoice 4812, the agent followed the request rather than its history.
 
+## The same run on a Claude router (#30)
+
+The app names `anthropic/claude-sonnet-4`, which the Anthropic API retired on 2026-06-15. The paired run was repeated with `claude-sonnet-5-5` as the router, from Anthropic's OpenAI-compatible endpoint, at the provider's default temperature (this model rejects any other). Same 37 fresh requests, 1 repeat, `baseline` and `embedding_search` only.
+
+| Agents | Measure | Baseline | `embedding_search` | Target |
+|---|---|---|---|---|
+| 100 | Wrong requests, of 37 | 3 | 1 | ≤ baseline + 1 |
+| 100 | New tasks sent to old agents, of 8 | 3 | 1 | ≤ baseline |
+| 100 | Duplicates, reported only | 1 | 0 | |
+| 1,000 | Wrong requests, of 37 | 3 | 2 | ≤ baseline + 1 |
+| 1,000 | New tasks sent to old agents, of 8 | 3 | 2 | ≤ baseline |
+| 1,000 | Duplicates, reported only | 1 | 0 | |
+| 1,000 | Median first prompt | 21,956 tokens | 5,067 tokens | report only |
+
+**The default holds on a Claude router.** Both look-alike invoices (F30 and F35) and F34's catering went to old agents with the full list. With the short list, only F30 and F35 did. F23 was duplicated at both sizes with the full list, and never with the short list. Token counts are higher than `muse-spark-1.3`'s for the same text because the tokenizers differ. The cut is the same: 77% at 1,000 agents.
+
 ## Limits
 
-- **One repeat, on one router model.** With wrong counts of 0 to 2, one more or one fewer wrong answer would change the picture. The app's `claude-sonnet-4` is [#30](https://github.com/jhanvi0905/openpoke/issues/30).
+- **One repeat.** With wrong counts of 0 to 3, one more or one fewer wrong answer would change the picture. The run was repeated on `claude-sonnet-5-5` ([#30](https://github.com/jhanvi0905/openpoke/issues/30)), not on the retired `claude-sonnet-4` the app names.
 - **`explicit_choice` was tested at a ceiling.** `embedding_search` got 73 of 74 right, so this run could not show a gain. It would need harder requests or a weaker router, and a rule that gives a new agent its own name.
 - **The past decisions are close to the answers.** For example, Q20's sushi request is an example for F27. A real user's past decisions would be just as close, but this is easier than a user's first week.
 - **The execution check judges only the first reply.** No tool really runs, and synthetic histories are one sentence long. Real, longer histories may pull harder toward the old task. The agent got the request text, not the router's own instructions, which the results do not save.
