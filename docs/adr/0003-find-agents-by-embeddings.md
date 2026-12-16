@@ -108,9 +108,10 @@ On the 24 unseen requests, at 100 and 1,000 agents with 3 repeats. The baseline 
 | 1,000 | Existing tasks right, of 60 | 56, 55 | 44 | 53 | ≥ 58 |
 | 1,000 | Duplicates | 4, 5 | 11 | 3 | 0 |
 | Both | U21/U22, new tasks sent to an old agent, of 12 | 12, 12 | 5 | 2 | ≤ 2 |
+| Both | Wrong answers in total, of 144 | 22, 25 | 34 | 15 | |
 | 1,000 | First prompt | 14,150 tokens | 3,612 tokens | 3,587 tokens | report only |
 
-The two baseline runs differ by at most 1 in any cell. With embeddings, the right agent reached the router in 120 of 120 existing-task runs, against 105 with BM25. All 15 wrong answers were the router's decision, not search.
+The two baseline runs differ by at most 1 in any cell. With embeddings, the right agent reached the router in 120 of 120 existing-task runs, against 105 with BM25. All 15 of its wrong answers, of 144, were the router's decision, not search. How answers are scored: [evals/README.md](../../evals/README.md#how-answers-are-scored).
 
 ### Decision: a new task sent to an old agent is the worse error
 

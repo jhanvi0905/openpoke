@@ -41,6 +41,23 @@ When `bm25_search` and `short_list` ran, "recent" meant the 5 agents created las
 
 Old Langfuse tags name the experiments differently: `arm:ask-v1` is `bm25_search`, `arm:rule-only-v1` is `stricter_rule`, `arm:shortlist` is `short_list`. New runs are tagged `arm:<experiment>`, `run:<run_id>` and `config:<config_version>`.
 
+## How answers are scored
+
+Each routed request gets one outcome, from the first agent the router dispatched to (`score` in [run.py](run.py)):
+
+| The request is | The router | Outcome |
+|---|---|---|
+| Any | dispatched to no agent | `no_dispatch` |
+| An existing task (it has an `owner`) | chose the owner | `correct` |
+| An existing task | chose another existing agent | `wrong_agent` |
+| An existing task | made up a new agent | `duplicate` |
+| A new task (no `owner`) | created a new agent | `correct` |
+| A new task | sent it to an existing agent | `wrong_agent` |
+| Any | gave a blank name | `malformed` |
+| Any | got no answer from the provider, after retries | `error`, counted apart and never as right or wrong |
+
+A **wrong answer** is any outcome but `correct` and `error`. With 24 requests, 2 sizes and 3 repeats, a full run has 144: 120 existing tasks and 24 new ones. The report lists every wrong answer with its cause and trace, and its targets count three things: existing tasks right at each size, duplicates at each size, and the look-alike new tasks named in `gates.yaml` sent to an old agent.
+
 ## Ledger
 
 One row per run, so a reviewer can go from a decision to the code, the answers and the traces.
