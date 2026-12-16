@@ -9,8 +9,12 @@ import os
 import re
 import runpy
 import sys
+from datetime import datetime, timedelta, timezone
+import itertools
 
 import pytest
+
+from evals import manifest
 
 from evals.roster_gen import EVALS_DIR
 from server import observability
@@ -63,7 +67,7 @@ def tool_results(request):
 
 
 @pytest.fixture()
-def router(monkeypatch):
+def router(monkeypatch, tmp_path_factory):
     """Scripts the model: set ``router.reply``; ``router.sent`` holds every request made to it."""
     environ = dict(os.environ)
     state = argparse.Namespace(sent=[], reply=script(GREET, pick(OWNER)))
@@ -86,6 +90,11 @@ def router(monkeypatch):
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-dummy")
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-dummy")
     monkeypatch.setattr(observability, "uncommitted_files", lambda: [])  # a paid run refuses uncommitted code
+    # Manifests go to a folder of this test's own, and each run starts a second after the last, so none collide.
+    monkeypatch.setattr(manifest, "MANIFESTS_DIR", tmp_path_factory.mktemp("manifests"))
+    ticks = itertools.count()
+    monkeypatch.setattr(manifest, "utc_now", lambda: datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc)
+                        + timedelta(seconds=next(ticks)))
     yield state
     os.environ.clear()
     os.environ.update(environ)
@@ -355,6 +364,78 @@ def test_uncommitted_files_are_changed_tracked_files_and_untracked_files_git_doe
     git("add", "-A")
     git("commit", "-qm", "all")
     assert observability.uncommitted_files() == []
+
+
+def manifests():
+    return sorted(manifest.MANIFESTS_DIR.glob("*.json"))
+
+
+def test_a_paid_run_writes_its_manifest_before_its_first_request(run, router, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(observability, "resolve_release", lambda: "abc1234")
+    seen = []
+
+    def reply(payload):
+        seen.append([path.name for path in manifests()])
+        return script(GREET, pick(OWNER))(payload)
+
+    router.reply = reply
+    run("stricter_rule", *ONE, "--out", tmp_path / "out.csv")
+
+    run_id = "stricter_rule-20261216T090000-abc1234"
+    assert seen[0] == [f"{run_id}.json"]
+    assert f"evals/manifests/{run_id}.json" in capsys.readouterr().out.replace(str(manifest.MANIFESTS_DIR), "evals/manifests")
+    saved = json.loads((manifest.MANIFESTS_DIR / f"{run_id}.json").read_text())
+    assert saved["run"] == {"run_id": run_id, "experiment": "stricter_rule", "started_at": "2026-12-16T09:00:00+00:00",
+                            "requests_planned": 1}
+    assert saved["code"] == {"commit": "abc1234"}
+    config = saved["config"]
+    assert config["model"] == "muse-spark-1.3"
+    assert config["system_prompt"] == router.sent[0]["system"]  # the prompt as sent, with the rule in it
+    assert config["tools"] == router.sent[0]["tools"]
+    assert config["settings"] == {"router_roster": "full", "router_search": "bm25", "max_calls": 8, "parallel": 4,
+                                  "attempts": 4, "temperature": 0}
+    assert saved["retrieval"] == {"search_method": "not used", "embedding_model": "not used", "fastembed": "not used",
+                                  "card_text": "not used"}
+    assert saved["data"]["queries"]["path"] == "evals/routing_queries.yaml"
+    assert re.fullmatch(r"[0-9a-f]{64}", saved["data"]["queries"]["sha256"])
+    assert saved["data"]["gates"]["targets"]["existing_right_min"] == 58
+    assert (saved["data"]["sizes"], saved["data"]["repeats"]) == ([100], [1])
+    assert set(saved["environment"]) == {"python", "langfuse", "fastembed", "httpx"}
+    assert re.fullmatch(r"[0-9a-f]{12}", saved["config_version"])
+    done = json.loads((manifest.MANIFESTS_DIR / f"{run_id}.done.json").read_text())
+    assert done == {"run_id": run_id, "finished_at": "2026-12-16T09:00:01+00:00"}
+
+    [row] = read(tmp_path / "out.csv")
+    assert (row["run_id"], row["config_version"]) == (run_id, saved["config_version"])
+
+
+def test_the_config_version_changes_with_what_the_router_is_sent_and_only_with_that(run, router, tmp_path):
+    for number, name in enumerate(("baseline", "baseline", "stricter_rule", "short_list")):
+        run(name, *ONE, "--out", tmp_path / f"{number}.csv")
+    versions = [json.loads(path.read_text())["config_version"] for path in manifests() if "done" not in path.name]
+    baseline_1, baseline_2, short_list, stricter_rule = versions  # sorted by name
+    assert baseline_1 == baseline_2
+    assert len({baseline_1, short_list, stricter_rule}) == 3
+    short = json.loads([path for path in manifests() if path.name.startswith("short_list-") and "done" not in path.name][0]
+                       .read_text())
+    assert short["retrieval"]["search_method"] == "bm25" and re.fullmatch(r"[0-9a-f]{12}", short["retrieval"]["card_text"])
+
+
+def test_a_manifest_is_never_overwritten(run, router, tmp_path, monkeypatch):
+    monkeypatch.setattr(manifest, "utc_now", lambda: datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc))
+    run("baseline", *ONE, "--out", tmp_path / "a.csv")
+    first = [path.read_bytes() for path in manifests()]
+    router.sent.clear()
+    with pytest.raises(SystemExit, match="already exists"):
+        run("baseline", *ONE, "--out", tmp_path / "b.csv")
+    assert router.sent == []
+    assert [path.read_bytes() for path in manifests()] == first
+
+
+def test_a_practice_run_prints_its_config_version_and_writes_no_manifest(run, router, capsys):
+    run("baseline", "--practice")
+    assert re.search(r"config_version [0-9a-f]{12}", capsys.readouterr().out)
+    assert manifests() == []
 
 
 def test_the_requests_come_from_gates_yaml(run, tmp_path):

@@ -171,3 +171,10 @@ def test_a_row_without_a_trace_has_no_link(run, router, tmp_path, monkeypatch): 
     run("baseline", "--sizes", 100, "--repeats", 1, "--ids", "Q18", "--max-requests", 1, "--out", tmp_path / "out.csv")
     [row] = read(tmp_path / "out.csv")
     assert row["trace_url"] == ""
+
+
+def test_each_trace_names_its_run_and_config(traced, tmp_path):
+    routing, _, _ = traced("baseline", GREET, pick(OWNER))
+
+    [row] = read(tmp_path / "out.csv")
+    assert {f"run:{row['run_id']}", f"config:{row['config_version']}"} <= set(routing.attributes[TAGS])

@@ -17,6 +17,8 @@ already there. To run an errored request again, name its size, repeat and ID:
 
 import argparse
 import asyncio
+import hashlib
+import inspect
 import json
 import os
 import re
@@ -32,8 +34,8 @@ MODEL = "muse-spark-1.3"  # pinned, so every experiment uses the same router
 WORK_DIR = tempfile.mkdtemp(prefix="openpoke-evals-")
 os.environ.update(OPENPOKE_DATA_DIR=WORK_DIR, OPENROUTER_BASE_URL="https://api.meta.ai/v1")  # before server loads
 
-from evals import experiments, report, results_file  # noqa: E402
-from evals.roster_gen import GATES, QUERIES, QUERIES_PATH, make_world  # noqa: E402
+from evals import experiments, manifest, report, results_file  # noqa: E402
+from evals.roster_gen import EVALS_DIR, GATES, QUERIES, QUERIES_PATH, make_world  # noqa: E402
 from server import observability  # noqa: E402
 from server.agents.interaction_agent.agent import (  # noqa: E402
     build_system_prompt, prepare_message_with_history, render_active_agents)
@@ -54,8 +56,14 @@ LIVE = GATES["live"]
 MAX_CALLS = InteractionAgentRuntime.MAX_TOOL_ITERATIONS
 ATTEMPTS = 4
 PARALLEL = 4
+TEMPERATURE = 0
 APP_DEFAULTS = {"router_roster": "full", "router_search": "bm25"}  # whatever .env says, an experiment starts from the app as it ships
 REUSE_LINE = "Don't worry if the agent name is unrelated"  # part of the prompt line that a rule replaces
+
+
+def request_config(experiment: experiments.Experiment) -> tuple[str, list]:
+    """The system prompt and tools every request of the run is sent. Call it once the experiment's settings apply."""
+    return system_prompt(experiment), [*get_tool_schemas(), *(tool.schema for tool in experiment.tools)]
 
 
 def system_prompt(experiment: experiments.Experiment) -> str:
@@ -72,7 +80,7 @@ async def ask(messages: list, system: str, tools: list, cache_key: str) -> dict:
         try:
             response = await request_chat_completion(
                 model=MODEL, messages=messages, system=system, tools=tools,
-                temperature=0, observation_name="llm.interaction", prompt_cache_key=cache_key,
+                temperature=TEMPERATURE, observation_name="llm.interaction", prompt_cache_key=cache_key,
             )
             if (response.get("choices") or [{}])[0].get("message"):
                 return response
@@ -183,7 +191,8 @@ def send_scores(routing, row: dict) -> None:
 
 
 async def route(query: dict, messages: list, experiment: experiments.Experiment, n: int, known: set[str],
-                cache_key: str, practice: bool, slots: asyncio.Semaphore, search_method: str | None = None) -> dict:
+                cache_key: str, practice: bool, slots: asyncio.Semaphore, search_method: str | None = None,
+                run_tags: tuple[str, ...] = ()) -> dict:
     """Run one request, as one trace, until the router's first dispatch.
 
     ``search_method`` ranked the list: as the app traces it, None when nothing was ranked.
@@ -196,14 +205,14 @@ async def route(query: dict, messages: list, experiment: experiments.Experiment,
         "owner_listed": owner in map(agent_slug, listed_names) if owner else "", "calls": 0,
         "agents_listed": listed.count("<agent "), "list_chars": len(listed), "input_tokens": 0, "output_tokens": 0}
     own_tools = {tool.name: tool for tool in experiment.tools}
-    system, tools = system_prompt(experiment), [*get_tool_schemas(), *(tool.schema for tool in experiment.tools)]
+    system, tools = request_config(experiment)
     searchable = {*own_tools, *(["search_agents"] if search_is_offered() else [])}
     messages, names, searches, found, dispatches = list(messages), [], [], [], []
     async with slots:
         started = time.time()
         try:
             mode = get_settings().router_roster
-            tags = ("t5", f"arm:{get_settings().variant}", f"roster:{mode}", f"world:{n}", f"kind:{query['kind']}")
+            tags = ("t5", f"arm:{get_settings().variant}", f"roster:{mode}", f"world:{n}", f"kind:{query['kind']}", *run_tags)
             # The request is synthetic, so its text is sent even when content capture is off.
             with (new_trace("t5-routing", *tags, metadata={"step_id": query["id"]}),
                   traced_observation("t5.routing", input=query["text"]) as routing):
@@ -312,6 +321,41 @@ def check_committed(out: Path) -> None:
                          "code that made them; or use --practice.")
 
 
+def retrieval(experiment: experiments.Experiment) -> dict:
+    """How agents are ranked for the router, if they are at all."""
+    settings = get_settings()
+    if settings.router_roster != "shortlist" and not experiment.tools:
+        return dict.fromkeys(("search_method", "embedding_model", "fastembed", "card_text"), manifest.NOT_USED)
+    embeds = settings.router_search != "bm25"
+    card_text = inspect.getsource(agent_search._card_text)
+    return {"search_method": settings.router_search,
+            "embedding_model": agent_search.EMBEDDING_MODEL if embeds else manifest.NOT_USED,
+            "fastembed": manifest.version_of("fastembed") if embeds else manifest.NOT_USED,
+            "card_text": hashlib.sha256(card_text.encode()).hexdigest()[:12]}
+
+
+def run_manifest(args: argparse.Namespace, experiment: experiments.Experiment, commit: str, planned: int) -> dict:
+    """Everything that decides what the router is sent. Call it once the experiment's settings apply."""
+    started = manifest.utc_now()
+    system, tools = request_config(experiment)
+    settings = get_settings()
+    return manifest.build(
+        run={"run_id": manifest.run_id(args.experiment, started, commit), "experiment": args.experiment,
+             "started_at": started.isoformat(), "requests_planned": planned},
+        commit=commit,
+        config={"model": MODEL, "system_prompt": system, "tools": tools,
+                "settings": {"router_roster": settings.router_roster, "router_search": settings.router_search,
+                             "max_calls": MAX_CALLS, "parallel": PARALLEL, "attempts": ATTEMPTS,
+                             "temperature": TEMPERATURE}},
+        retrieval=retrieval(experiment),
+        data={"queries": manifest.file_entry(args.queries),
+              "gates": {**manifest.file_entry(EVALS_DIR / "gates.yaml"), "targets": LIVE},
+              "roster_gen": manifest.file_entry(EVALS_DIR / "roster_gen.py"),
+              "sizes": args.sizes, "repeats": args.repeats},
+        env=manifest.environment(),
+    )
+
+
 def app_version() -> dict:
     """The app under every experiment. Call it with the app's default settings."""
     commit = observability.resolve_release() or os.getenv("LANGFUSE_RELEASE") or "unknown"
@@ -335,8 +379,9 @@ async def main(args: argparse.Namespace) -> None:
     if not args.practice:
         check_model(experiments.load(args.experiment))
     spent = results_file.prepare(args.out)
+    planned = len(args.sizes) * len(args.repeats) * len(queries)
     if not args.practice:
-        check_budget(len(args.sizes) * len(args.repeats) * len(queries), spent, args.max_requests)
+        check_budget(planned, spent, args.max_requests)
 
     vars(settings).update(APP_DEFAULTS)
     run = {"experiment": args.experiment, "model": MODEL, "queries": args.queries.stem, **app_version()}
@@ -345,10 +390,19 @@ async def main(args: argparse.Namespace) -> None:
         setattr(settings, name, value)
     settings.variant = args.experiment
     slots = asyncio.Semaphore(PARALLEL)
+    this_run = run_manifest(args, experiment, run["app_commit"], planned)
+    run_id, version = this_run["run"]["run_id"], this_run["config_version"]
+    if args.practice:
+        print(f"Practice: config_version {version}. No manifest is written.")
+    else:
+        print(f"Manifest: {os.path.relpath(manifest.write(this_run), observability._REPO_ROOT)} "
+              f"(config_version {version})", flush=True)
+        run.update(run_id=run_id, config_version=version)
+    run_tags = () if args.practice else (f"run:{run_id}", f"config:{version}")
 
     async def route_and_save(query: dict, prompt: list, method: str | None, n: int, repeat: int, known: set[str]) -> None:
         cache_key = f"{args.experiment}-{n}-{repeat}"
-        row = await route(query, prompt, experiment, n, known, cache_key, args.practice, slots, method)
+        row = await route(query, prompt, experiment, n, known, cache_key, args.practice, slots, method, run_tags)
         results_file.append({**row, **run, "agents": n, "repeat": repeat}, args.out)  # at once, so a stopped run keeps it
 
     for n in args.sizes:
@@ -366,6 +420,8 @@ async def main(args: argparse.Namespace) -> None:
                 for query, (text, method) in zip(queries, lists)))
             print(f"{n} agents, repeat {repeat}: done", flush=True)
     flush_tracing()
+    if not args.practice:
+        manifest.finish(this_run, manifest.utc_now())
     if args.practice:
         print("Practice only: these answers are scripted, so the totals say nothing about the experiment.")
     report.main(args.out)
