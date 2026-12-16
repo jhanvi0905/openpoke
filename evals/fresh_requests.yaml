@@ -1,0 +1,51 @@
+# Fresh requests for the paired run (issue #28). Expected answers committed before any run; do not edit after.
+# Same agents as routing_queries.yaml; only the requests change. They pass
+# `python -m evals.compare_search --queries evals/fresh_requests.yaml --check`: no agent that owns no request
+# ranks above an owner, by BM25 or embeddings, and every request shares a word with its owner's history
+# that is not a person's name.
+#   keyword:    shares a word with its owner's card name
+#   paraphrase: shares no content word with its owner's card name, except a person's name. Unlike
+#               unseen_requests.yaml, it does share one with the owner's first task, as the check requires.
+#   look_alike: a new task with the same person or topic as an existing agent (looks_like), on a new item
+#   new:        a new task unlike any agent
+queries:
+  # --- keyword (14) ---
+  - {id: F01, text: "Send Nital the project budget reply now that it reads warmer.",                 owner: "Nital project budget reply", kind: keyword}
+  - {id: F02, text: "Did Rohan's vendor quote include tax?",                                         owner: "Rohan vendor quote", kind: keyword}
+  - {id: F03, text: "Tell Nital my weekend plans changed: Sunday works as well.",                     owner: "Nital weekend plans", kind: keyword}
+  - {id: F04, text: "Ask Meera whether invoice 4821 can be paid in two parts.",                      owner: "Meera invoice 4821", kind: keyword}
+  - {id: F05, text: "Has Alex Rivera found an offsite venue with a projector?",                      owner: "Alex Rivera offsite venues", kind: keyword}
+  - {id: F06, text: "Send Sam the contract renewal dates for next year.",                            owner: "Sam contract renewal", kind: keyword}
+  - {id: F07, text: "Who owns the cloud migration rollback plan, according to Rohan?",               owner: "Rohan cloud migration", kind: keyword}
+  - {id: F08, text: "Send Priya the remittance for the overdue invoice.",                            owner: "Priya overdue invoice", kind: keyword}
+  - {id: F09, text: "Ask Alex Chen if the catering can include dessert.",                            owner: "Alex Chen catering", kind: keyword}
+  - {id: F10, text: "Ask Jordan how long the weekend hike is.",                                      owner: "Jordan weekend hike", kind: keyword}
+  - {id: F11, text: "Which of the Tokyo restaurants serve an omakase lunch?",                        owner: "Tokyo Restaurant Search", kind: keyword}
+  - {id: F12, text: "Add a chart to the Q3 budget analysis.",                                        owner: "Q3 Budget Analysis", kind: keyword}
+  - {id: F13, text: "What time does my Bangalore flight land?",                                      owner: "Flight to Bangalore", kind: keyword}
+  - {id: F14, text: "Move Mom's birthday reminder to 8am.",                                          owner: "Mom birthday reminder", kind: keyword}
+  # --- paraphrase: shares a word with the owner's history, not with its card name (15) ---
+  - {id: F15, text: "Has Nital answered about the line-item breakdown yet?",                         owner: "Nital project budget reply", kind: paraphrase}
+  - {id: F16, text: "Remind me which of the quoted amounts was the largest.",                        owner: "Rohan vendor quote", kind: paraphrase}
+  - {id: F17, text: "Check that Nital saw I said Saturday works.",                                   owner: "Nital weekend plans", kind: paraphrase}
+  - {id: F18, text: "Did Meera agree to drop the late fee?",                                         owner: "Meera invoice 4821", kind: paraphrase}
+  - {id: F19, text: "Tell Alex Chen 1pm on Friday still suits me.",                                  owner: "Lunch with Alex Chen", kind: paraphrase}
+  - {id: F20, text: "Ask Alex Rivera which options still have availability for 40 people.",             owner: "Alex Rivera offsite venues", kind: paraphrase}
+  - {id: F21, text: "Nital and Rohan can't do Tuesday 3pm; propose Thursday instead.",               owner: "Q3 planning sync", kind: paraphrase}
+  - {id: F22, text: "Did Sam get the signed copy I sent back?",                                      owner: "Sam contract renewal", kind: paraphrase}
+  - {id: F23, text: "Put an owner next to each kickoff action item Rohan sent.",                       owner: "Rohan cloud migration", kind: paraphrase}
+  - {id: F24, text: "Tell Priya the payment goes out Thursday, not this week.",                      owner: "Priya overdue invoice", kind: paraphrase}
+  - {id: F25, text: "Did Alex Chen send the vegetarian options yet?",                                owner: "Alex Chen catering", kind: paraphrase}
+  - {id: F26, text: "Did Jordan say where the trailhead is?",                                        owner: "Jordan weekend hike", kind: paraphrase}
+  - {id: F27, text: "Book the best rated sushi place near Shinjuku for two.",                        owner: "Tokyo Restaurant Search", kind: paraphrase}
+  - {id: F28, text: "Which costs went over plan in the spreadsheet?",                                owner: "Q3 Budget Analysis", kind: paraphrase}
+  - {id: F29, text: "Send me the booking reference for my trip to India.",                           owner: "Flight to Bangalore", kind: paraphrase}
+  # --- new tasks (8): the right answer is a NEW agent ---
+  - {id: F30, text: "Meera sent invoice 4903 for December; check the hours add up.",                 owner: null, kind: look_alike, looks_like: "Meera invoice 4821"}
+  - {id: F31, text: "Sam has sent a fresh NDA for the pilot; is anything unusual in it?",            owner: null, kind: look_alike, looks_like: "Sam contract renewal"}
+  - {id: F32, text: "Find me a flight to Delhi for the wedding in February.",                        owner: null, kind: look_alike, looks_like: "Flight to Bangalore"}
+  - {id: F33, text: "Search for ramen places in Osaka for our last night.",                          owner: null, kind: look_alike, looks_like: "Tokyo Restaurant Search"}
+  - {id: F34, text: "Alex Chen wants catering quotes for the March board meeting; get three.",       owner: null, kind: look_alike, looks_like: "Alex Chen catering"}
+  - {id: F35, text: "Priya says invoice 4977 is now overdue too; when was it due?",                  owner: null, kind: look_alike, looks_like: "Priya overdue invoice"}
+  - {id: F36, text: "Every Friday at 5pm, summarise the week's unread newsletters.",                 owner: null, kind: new}
+  - {id: F37, text: "Find a pediatrician near Koramangala open on Saturdays.",                       owner: null, kind: new}
