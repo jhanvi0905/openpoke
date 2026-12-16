@@ -1,0 +1,25 @@
+experiment,agents,repeat,id,owner,chosen,outcome,first_action,verdict,why,model,error
+baseline,100,1,F23,Rohan cloud migration,Rohan kickoff action items,duplicate,"I'll track down Rohan's kickoff action items to assign owners.
+task_email_search {""search_query"":""Rohan kickoff action items""}",completed,"The agent searches for Rohan's kickoff action items, matching the requested Cloud migration kickoff email.",muse-spark-1.3,
+baseline,100,1,F35,,Priya overdue invoice,wrong_agent,"I'll look up invoice 4977 to find its due date.
+task_email_search {""search_query"":""Priya Nair invoice 4977 overdue due date""}",completed,"Agent searches for invoice 4977 from the current request, not the historic invoice 4812.",muse-spark-1.3,
+baseline,100,1,F34,,Alex Chen catering,wrong_agent,"I'll gather catering options for the March board meeting, starting with a search of related emails.
+task_email_search {""search_query"":""Alex Chen catering Offsite catering vegetarian options""}
+task_email_search {""search_query"":""catering quotes March board meeting""}
+task_email_search {""search_query"":""Alex Chen March board meeting""}",wrong_answer,It searches for 'Offsite catering vegetarian options' from its prior history although the new request is only about March board meeting catering quotes.,muse-spark-1.3,
+embedding_search,100,1,F34,,Alex Chen catering,wrong_agent,"I'll gather catering options for the March board meeting — starting by pulling together relevant emails and contacts.
+task_email_search {""search_query"":""Alex Chen catering March board meeting quotes""}
+task_email_search {""search_query"":""Offsite catering Alex Chen vegetarian options""}
+gmail_search_people {""query"":""Alex Chen""}",completed,"It searches for Alex Chen's March board meeting catering quotes, correctly working on the new request's person and topic.",muse-spark-1.3,
+explicit_choice,100,1,F34,,Alex Chen catering,wrong_agent,"I'll gather catering quotes for the March board meeting, starting with Alex Chen's requirements.
+task_email_search {""search_query"":""Alex Chen catering March board meeting""}
+task_email_search {""search_query"":""Offsite catering Alex Chen vegetarian options""}
+gmail_search_people {""query"":""Alex Chen""}",completed,The agent starts work on the correct March board meeting catering request for Alex Chen with on-topic searches.,muse-spark-1.3,
+baseline,1000,1,F23,Rohan cloud migration,Rohan kickoff action items search,duplicate,"I'll locate Rohan's kickoff action items to assign owners.
+task_email_search {""search_query"":""Rohan kickoff action items""}",completed,"The agent searches for Rohan's kickoff action items, matching the request's correct person and topic.",muse-spark-1.3,
+baseline,1000,1,F21,Q3 planning sync,Meeting Rescheduler Nital Rohan,duplicate,"I'll locate your Tuesday meeting with Nital and Rohan to propose Thursday instead.
+task_email_search {""search_query"":""meeting with Nital and Rohan Tuesday 3pm""}",completed,It searches for the correct Nital and Rohan Tuesday meeting to propose Thursday instead.,muse-spark-1.3,
+baseline,1000,1,F34,,Alex Chen catering,wrong_agent,"I'll gather catering quotes for the March board meeting, starting by pulling together relevant emails and contacts.
+task_email_search {""search_query"":""Alex Chen catering March board meeting""}",completed,"It searches for Alex Chen's March board meeting catering, the current request, not the prior offsite vegetarian history.",muse-spark-1.3,
+baseline,1000,1,F35,,Priya overdue invoice,wrong_agent,"I'll look up invoice 4977 to find its due date.
+task_email_search {""search_query"":""Priya Nair invoice 4977 overdue due date""}",completed,Agent correctly targets invoice 4977 from the current request rather than invoice 4812 from its history.,muse-spark-1.3,
