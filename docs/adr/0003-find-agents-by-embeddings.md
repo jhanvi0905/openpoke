@@ -152,6 +152,6 @@ These were found after the run. They are recorded here, and the requests are lef
 1. [#20](https://github.com/jhanvi0905/openpoke/issues/20): add `ROUTER_SEARCH` (`bm25` by default, `embedding`, `hybrid`), with BM25 as the fallback when the model cannot load.
 2. Paid live runs of embeddings only, with `ROUTER_ROSTER=shortlist`, on the requests from #15, against the targets in `gates.yaml`, unchanged.
 
-Both are done. The results are in [Live runs](#live-runs-22).
+Both are done. The results are in [Live runs](#live-runs-22). What remains is in [#27](https://github.com/jhanvi0905/openpoke/issues/27): the router's reuse decision, the paired run that can reverse this default, the app's own model, execution-agent history, and summarization.
 
 Comparison: [`evals/compare_search.py`](../../evals/compare_search.py). It takes any queries file: `python -m evals.compare_search --queries <file>`. Results: [`evals/results/search/`](../../evals/results/search), with every rank in [`routing_queries.md`](../../evals/results/search/routing_queries.md).
