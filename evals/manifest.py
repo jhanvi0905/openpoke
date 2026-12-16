@@ -5,7 +5,7 @@
 
 ``config_version`` is a short hash of the ``config`` and ``retrieval`` parts: two runs with the same one sent the router
 the same prompt, tools, model and settings, and ranked agents the same way. Every row and every trace of the run
-carries it, with the ``run_id``. Diff two manifests with ``python -m evals.report --diff <run_a> <run_b>``.
+carries it, with the ``run_id``.
 """
 
 import hashlib
@@ -85,30 +85,3 @@ def finish(manifest: dict, finished: datetime) -> Path:
                     + "\n", encoding="utf-8")
     return path
 
-
-def find(name: str) -> Path:
-    """A run's manifest by run_id, a reconstructed one by experiment name, or a path."""
-    for path in (Path(name), path_of(name), MANIFESTS_DIR / "reconstructed" / f"{name}.json"):
-        if path.is_file():
-            return path
-    raise SystemExit(f"No manifest called {name} in {MANIFESTS_DIR} or its reconstructed folder.")
-
-
-def flatten(value, prefix: str = "") -> dict:
-    if isinstance(value, dict):
-        return {key: item for name, child in value.items()
-                for key, item in flatten(child, f"{prefix}.{name}" if prefix else name).items()}
-    return {prefix: value}
-
-
-def diff(a: dict, b: dict) -> list[str]:
-    """The fields that differ, one line each. Long values, such as the prompt, are summarised."""
-    left, right = flatten(a), flatten(b)
-
-    def show(value) -> str:
-        text = json.dumps(value, sort_keys=True) if not isinstance(value, str) else value
-        return text if len(text) <= 60 else f"{len(text):,} chars, sha256 {hashlib.sha256(text.encode()).hexdigest()[:12]}"
-
-    missing = object()
-    return [f"{key}: {show(left.get(key, '(absent)'))} -> {show(right.get(key, '(absent)'))}"
-            for key in sorted(left.keys() | right.keys()) if left.get(key, missing) != right.get(key, missing)]
