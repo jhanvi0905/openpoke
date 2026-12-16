@@ -1,4 +1,9 @@
-"""The full list, but an agent is reused for the same item, whatever the job on it. Rejected: see ADR 2."""
+"""same_item: the full list with a looser rule.
+
+Reuse an agent when the request is about the same item (the same email thread, booking, reminder or search), even if
+the job differs. Result: N01/N02 wrong 1 of 12, but still 6 duplicates (5 of them Q20, the sushi request), so
+today's rule was kept. Not traced in Langfuse. Rejected: see issue #7 and ADR 2.
+"""
 
 from evals.experiments import Experiment
 

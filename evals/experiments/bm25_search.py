@@ -1,4 +1,9 @@
-"""The 5 agents used last, a BM25 search tool for the rest, and the stricter rule. Rejected: see ADR 1."""
+"""bm25_search (traced as arm:ask-v1): replace the full list with search.
+
+The router sees only the 5 newest agents and must call a keyword (BM25) search tool to find older ones, with the
+strict rule of stricter_rule: reuse only for the same item and the same job. Result: 46 duplicate agents, mostly
+because the router did not search or ignored what it found. Rejected: see ADR 1.
+"""
 
 from html import escape
 
