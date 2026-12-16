@@ -99,14 +99,16 @@ The request is now embedded on its own, not in one batch with the cards. That mo
 
 ## Live runs (#22)
 
-On the 24 unseen requests, at 100 and 1,000 agents with 3 repeats. The baseline ran twice from the same commit, to measure noise. Each cell is 100 agents / 1,000 agents.
+On the 24 unseen requests, at 100 and 1,000 agents with 3 repeats. The baseline ran twice from the same commit, to measure noise.
 
-| | Baseline (run 1, rerun) | Embeddings | BM25 short list | Target |
-|---|---|---|---|---|
-| Existing tasks right, of 60 | 54, 53 / 56, 55 | 54 / 53 | 47 / 44 | ≥ 58 |
-| Duplicates | 6, 6 / 4, 5 | 4 / 3 | 9 / 11 | 0 |
-| U21/U22, new tasks sent to an old agent | 12 of 12, 12 of 12 | 2 of 12 | 5 of 12 | ≤ 2 |
-| First prompt at 1,000 agents | 14,150 tokens | 3,587 tokens | 3,612 tokens | report only |
+| Agents | Measure | Baseline (run 1, rerun) | BM25 short list | Embeddings | Target |
+|---|---|---|---|---|---|
+| 100 | Existing tasks right, of 60 | 54, 53 | 47 | 54 | ≥ 58 |
+| 100 | Duplicates | 6, 6 | 9 | 4 | 0 |
+| 1,000 | Existing tasks right, of 60 | 56, 55 | 44 | 53 | ≥ 58 |
+| 1,000 | Duplicates | 4, 5 | 11 | 3 | 0 |
+| Both | U21/U22, new tasks sent to an old agent, of 12 | 12, 12 | 5 | 2 | ≤ 2 |
+| 1,000 | First prompt | 14,150 tokens | 3,612 tokens | 3,587 tokens | report only |
 
 The two baseline runs differ by at most 1 in any cell. With embeddings, the right agent reached the router in 120 of 120 existing-task runs, against 105 with BM25. All 15 wrong answers were the router's decision, not search.
 
