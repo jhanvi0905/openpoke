@@ -334,9 +334,10 @@ def test_a_paid_run_refuses_code_that_is_not_committed(run, router, tmp_path, mo
     assert run("baseline", "--practice") == []  # a practice run saves nothing, so it may test uncommitted code
 
 
-def test_a_paid_run_may_add_to_its_own_uncommitted_results_file(run, router, tmp_path, monkeypatch):
+def test_a_paid_run_may_follow_one_whose_results_and_manifest_are_not_committed_yet(run, router, tmp_path, monkeypatch):
     out = tmp_path / "out.csv"
-    monkeypatch.setattr(observability, "uncommitted_files", lambda: [out.resolve()])
+    earlier = manifest.MANIFESTS_DIR / "baseline-20261216T080000-abc1234.json"
+    monkeypatch.setattr(observability, "uncommitted_files", lambda: [out.resolve(), earlier])
     run("baseline", *ONE, "--out", out)
     assert len(read(out)) == 1
 

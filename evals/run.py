@@ -314,7 +314,9 @@ def check_committed(out: Path) -> None:
         changed = observability.uncommitted_files()
     except Exception as exc:
         raise SystemExit(f"Could not ask git whether the code is committed ({exc}). Run from a git checkout.")
-    changed = [path for path in changed if path.resolve() != out.resolve()]  # adding rows to it is the point
+    # What runs write is not code: its own results file, and the manifests of earlier runs.
+    changed = [path for path in changed
+               if path.resolve() != out.resolve() and not path.resolve().is_relative_to(manifest.MANIFESTS_DIR.resolve())]
     if changed:
         names = ", ".join(os.path.relpath(path, observability._REPO_ROOT) for path in changed)
         raise SystemExit(f"These files are not committed: {names}. Commit them first, so the results can name the "

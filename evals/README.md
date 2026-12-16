@@ -20,7 +20,7 @@ These test which agent the router picks for a request (the live routing test, T5
 
 1. Add `experiments/<name>.py` with only what differs from the app. [experiments/\_\_init\_\_.py](experiments/__init__.py) lists the four things it can change, and what to do if an idea needs a fifth.
 2. Run it with `--practice`. This is free.
-3. Commit it. A paid run refuses to start while any file is changed or untracked (except its own results file), so each row's commit holds all the code that ran. Then run it with `--max-requests`. This makes paid model calls.
+3. Commit it. A paid run refuses to start while any file is changed or untracked (except its own results file and the manifests of earlier runs), so each row's commit holds all the code that ran. Then run it with `--max-requests`. This makes paid model calls.
 4. Add a row to the ledger below, with the run's `run_id`, `config_version` and decision record.
 
 ## The experiments
