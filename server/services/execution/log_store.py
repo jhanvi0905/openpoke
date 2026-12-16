@@ -6,7 +6,7 @@ import re
 import threading
 from html import escape, unescape
 from pathlib import Path
-from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, NamedTuple, Optional
 
 from ...config import DATA_DIR
 from ...logging_config import logger
@@ -34,6 +34,29 @@ def _encode_payload(payload: str) -> str:
 def _decode_payload(payload: str) -> str:
     """Decode payload from storage."""
     return unescape(payload).replace("\\n", "\n")
+
+
+REQUEST, RUN, RESPONSE = "agent_request", "agent_run", "agent_response"
+
+
+class LogEntry(NamedTuple):
+    """One log line."""
+
+    tag: str
+    timestamp: str
+    payload: str
+
+
+def format_entries(entries: Iterable[LogEntry]) -> str:
+    """Render (tag, timestamp, payload) entries as the transcript the agent reads."""
+    parts: List[str] = []
+    for tag, timestamp, payload in entries:
+        escaped = escape(payload, quote=False)
+        if timestamp:
+            parts.append(f"<{tag} timestamp=\"{timestamp}\">{escaped}</{tag}>")
+        else:
+            parts.append(f"<{tag}>{escaped}</{tag}>")
+    return "\n".join(parts)
 
 
 class LogVersion(NamedTuple):
@@ -96,7 +119,7 @@ class ExecutionAgentLogStore:
             except Exception as exc:
                 logger.error(f"Failed to append to log: {exc}")
 
-    def _parse_line(self, line: str) -> Optional[Tuple[str, str, str]]:
+    def _parse_line(self, line: str) -> Optional[LogEntry]:
         """Parse a single log line."""
         stripped = line.strip()
         if not (stripped.startswith("<") and "</" in stripped):
@@ -124,15 +147,19 @@ class ExecutionAgentLogStore:
         }
         timestamp = attributes.get("timestamp", "")
         payload = _decode_payload(stripped[open_end + 1 : close_start])
-        return tag, timestamp, payload
+        return LogEntry(tag, timestamp, payload)
 
     def record_request(self, agent_name: str, instructions: str) -> None:
         """Record an incoming request from the interaction agent."""
-        self._append(agent_name, "agent_request", instructions)
+        self._append(agent_name, REQUEST, instructions)
+
+    def record_run(self, agent_name: str, instructions: str) -> None:
+        """Record that a run started, with what it was asked: routed and trigger runs alike."""
+        self._append(agent_name, RUN, instructions)
 
     def count_requests(self, agent_name: str) -> int:
         """How many requests this agent's history file holds."""
-        return sum(tag == "agent_request" for tag, _, _ in self.iter_entries(agent_name))
+        return sum(entry.tag == REQUEST for entry in self.iter_entries(agent_name))
 
     def record_action(self, agent_name: str, description: str) -> None:
         """Record an agent action (tool call)."""
@@ -144,9 +171,9 @@ class ExecutionAgentLogStore:
 
     def record_agent_response(self, agent_name: str, response: str) -> None:
         """Record the agent's final response."""
-        self._append(agent_name, "agent_response", response)
+        self._append(agent_name, RESPONSE, response)
 
-    def iter_entries(self, agent_name: str) -> Iterator[Tuple[str, str, str]]:
+    def iter_entries(self, agent_name: str) -> Iterator[LogEntry]:
         """Iterate over all log entries for an agent."""
         path = self._log_path(agent_name)
         with self._lock_for(agent_name):
@@ -165,16 +192,34 @@ class ExecutionAgentLogStore:
 
     def load_transcript(self, agent_name: str) -> str:
         """Load the full transcript for inclusion in system prompt."""
-        parts: List[str] = []
-        for tag, timestamp, payload in self.iter_entries(agent_name):
-            escaped = escape(payload, quote=False)
-            if timestamp:
-                parts.append(f"<{tag} timestamp=\"{timestamp}\">{escaped}</{tag}>")
-            else:
-                parts.append(f"<{tag}>{escaped}</{tag}>")
-        return "\n".join(parts)
+        return format_entries(self.iter_entries(agent_name))
 
-    def load_recent(self, agent_name: str, limit: int = 10) -> list[tuple[str, str, str]]:
+    def load_turns(self, agent_name: str) -> List[List[LogEntry]]:
+        """The agent's past runs, one turn each, oldest first.
+
+        Each run logs a run line as it starts, naming its request, so a turn runs
+        from one run line to the next, even if the run timed out with no answer.
+        Requests are logged when dispatched, so after the first run line they are
+        skipped: the run line already names them, or they have not run yet.
+        Logs from before run lines existed are split at requests and answers, and
+        a request with nothing after it there has not run yet, so it is skipped.
+        """
+        turns: List[List[LogEntry]] = []
+        has_run_lines = False
+        for entry in self.iter_entries(agent_name):
+            if entry.tag == RUN:
+                has_run_lines = True
+                turns.append([entry])
+            elif has_run_lines:
+                if entry.tag != REQUEST:
+                    turns[-1].append(entry)
+            elif not turns or entry.tag == REQUEST or turns[-1][-1].tag == RESPONSE:
+                turns.append([entry])
+            else:
+                turns[-1].append(entry)
+        return [turn for turn in turns if [entry.tag for entry in turn] != [REQUEST]]
+
+    def load_recent(self, agent_name: str, limit: int = 10) -> List[LogEntry]:
         """Load recent log entries."""
         entries = list(self.iter_entries(agent_name))
         return entries[-limit:] if entries else []

@@ -1,9 +1,9 @@
 """Execution Agent implementation."""
 
 from pathlib import Path
-from typing import List, Optional, Dict, Any
+from typing import Dict, List
 
-from ...services.execution import get_execution_agent_logs
+from ...services.execution import LogEntry, format_entries, get_execution_agent_logs
 from ...logging_config import logger
 from ...observability import prompt_version
 
@@ -29,6 +29,10 @@ You have access to Gmail tools to help complete your tasks. When given instructi
 
 Be thorough, accurate, and efficient in your execution."""
 
+# Turns shown in full; older ones become a one-line note, so the prompt stops
+# growing. No real agent has passed 6 past requests (ADR 5).
+RECENT_TURNS = 10
+
 # Hash of the template, so every agent shares a version until the wording changes.
 PROMPT_VERSION = prompt_version(SYSTEM_PROMPT_TEMPLATE)
 
@@ -36,21 +40,14 @@ PROMPT_VERSION = prompt_version(SYSTEM_PROMPT_TEMPLATE)
 class ExecutionAgent:
     """Manages state and history for an execution agent."""
 
-    # Initialize execution agent with name, conversation limits, and log store access
-    def __init__(
-        self,
-        name: str,
-        conversation_limit: Optional[int] = None
-    ):
+    def __init__(self, name: str):
         """
         Initialize an execution agent.
 
         Args:
             name: Human-readable agent name (e.g., 'conversation with keith')
-            conversation_limit: Optional limit on past conversations to include (None = all)
         """
         self.name = name
-        self.conversation_limit = conversation_limit
         self._log_store = get_execution_agent_logs()
 
     # Generate system prompt template with agent name and purpose derived from name
@@ -63,41 +60,23 @@ class ExecutionAgent:
             agent_purpose=agent_purpose
         )
 
-    # Combine base system prompt with conversation history, applying conversation limits
+    # Combine base system prompt with this agent's past turns
     def build_system_prompt_with_history(self) -> str:
         """
-        Build system prompt including agent history.
+        Build the system prompt with this agent's past turns.
 
-        Returns:
-            System prompt with embedded history transcript
+        Built before this run logs its run line, so the current request, sent
+        as the user message, is never part of the history.
         """
         base_prompt = self.build_system_prompt()
-
-        # Load history transcript
-        transcript = self._log_store.load_transcript(self.name)
-
-        if transcript:
-            # Apply conversation limit if needed
-            if self.conversation_limit and self.conversation_limit > 0:
-                # Parse entries and limit them
-                lines = transcript.split('\n')
-                request_count = sum(1 for line in lines if '<agent_request' in line)
-
-                if request_count > self.conversation_limit:
-                    # Find where to cut
-                    kept_requests = 0
-                    cutoff_index = len(lines)
-                    for i in range(len(lines) - 1, -1, -1):
-                        if '<agent_request' in lines[i]:
-                            kept_requests += 1
-                            if kept_requests == self.conversation_limit:
-                                cutoff_index = i
-                                break
-                    transcript = '\n'.join(lines[cutoff_index:])
-
-            return f"{base_prompt}\n\n# Execution History\n\n{transcript}"
-
-        return base_prompt
+        turns = self._log_store.load_turns(self.name)
+        if not turns:
+            return base_prompt
+        older, recent = turns[:-RECENT_TURNS], turns[-RECENT_TURNS:]
+        history = format_entries(entry for turn in recent for entry in turn)
+        if older:
+            history = f"{_older_turns_note(older)}\n\n{history}"
+        return f"{base_prompt}\n\n# Execution History\n\n{history}"
 
     # Format current instruction as user message for LLM consumption
     def build_messages_for_llm(self, current_instruction: str) -> List[Dict[str, str]]:
@@ -114,6 +93,11 @@ class ExecutionAgent:
             {"role": "user", "content": current_instruction}
         ]
 
+    # Log that a run started, after its prompt is built
+    def record_run(self, instructions: str) -> None:
+        """Record that this run started, with what it was asked."""
+        self._log_store.record_run(self.name, instructions)
+
     # Log the agent's final response to the execution log store
     def record_response(self, response: str) -> None:
         """Record agent's response to the log."""
@@ -125,3 +109,10 @@ class ExecutionAgent:
         self._log_store.record_action(self.name, f"Calling {tool_name} with: {arguments[:200]}")
         # Record the tool response
         self._log_store.record_tool_response(self.name, tool_name, result[:500])
+
+
+def _older_turns_note(turns: List[List[LogEntry]]) -> str:
+    """Stands in for turns no longer shown: how many, since when, and the first entry."""
+    first = turns[0][0]
+    since = f" since {first.timestamp}" if first.timestamp else ""
+    return f"{len(turns)} earlier turns{since} are not shown. The first entry was:\n" + format_entries([first])
