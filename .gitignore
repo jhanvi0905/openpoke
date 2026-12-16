@@ -49,3 +49,5 @@ server/plans/
 graphify-out/
 .archify/
 .vscode/
+
+.claude/worktrees/
