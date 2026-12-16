@@ -59,6 +59,8 @@ Each routed request gets one outcome, from the first agent the router dispatched
 
 A **wrong answer** is any outcome but `correct` and `error`. With 24 requests, 2 sizes and 3 repeats, a full run has 144: 120 existing tasks and 24 new ones. The report lists every wrong answer with its cause and trace, and its targets count three things: existing tasks right at each size, duplicates at each size, and the look-alike new tasks named in `gates.yaml` sent to an old agent.
 
+The fresh requests ([fresh_requests.yaml](fresh_requests.yaml)) are judged differently, by the `paired` target in `gates.yaml`: against a `baseline` run of the same requests, at each size. Each request gets the outcome of more than half its answered runs, or `split`. An experiment may be wrong on at most 1 more request than the baseline, and may send no more new tasks to old agents. Duplicates are only reported, not counted as wrong. A request where the router searched and then chose no agent is counted as wrong, and also reported as its own outcome.
+
 ## Ledger
 
 One row per run, so a reviewer can go from a decision to the code, the answers and the traces.
