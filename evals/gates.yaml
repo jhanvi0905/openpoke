@@ -2,6 +2,7 @@
 # Amended 2026-12-15 for issue #14: the live targets are those of issue #6, set before the experiments ran.
 # The old live limit of 10 listed agents was dropped: T2's rendered_max below already sets it.
 # Amended 2026-12-15 for issue #15: look-alikes are listed per request file, so unseen_requests.yaml is judged on its own two.
+# Amended 2026-12-16 for issue #28, before any run of fresh_requests.yaml: the paired target below.
 # Amended 2026-12-16 for issue #31 (ADR 4): T1's 5-to-50 ratio allowed at most about 4 turns and passed with no history.
 # It now checks growth from 50 to 500 past requests, and that an agent with up to 6 past turns (the most seen) sees all of them.
 K: {relevant: 5, recent: 5}
@@ -19,4 +20,11 @@ live:            # every experiment in evals/experiments; the minimum and duplic
     routing_queries: [N01, N02]
     unseen_requests: [U21, U22]
   look_alikes_wrong_max: 2    # of 12: both sizes together
+paired:          # each experiment against a baseline run of the same requests, at each size; not the live targets
+  queries: fresh_requests
+  baseline: baseline
+  # Each request gets the outcome of more than half its answered runs, else "split", which is wrong.
+  wrong_max_over_baseline: 1   # requests; a duplicate is not wrong here, and "searched and chose nothing" is
+  new_tasks_to_old_agents_max_over_baseline: 0
+  report_only: [duplicates, searched_and_chose_nothing]   # the second is also counted as wrong
 report_only: [router_prompt_tokens, execution_prompt_tokens]

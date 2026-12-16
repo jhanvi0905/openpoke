@@ -18,6 +18,7 @@ EVALS_DIR = Path(__file__).resolve().parent
 GATES = yaml.safe_load((EVALS_DIR / "gates.yaml").read_text(encoding="utf-8"))
 LIVE = GATES["live"]
 MAIN_QUERIES = Path(GATES["queries"]).stem
+PAIRED = GATES["paired"]
 
 
 def look_alikes(queries: str) -> list[str]:
@@ -40,6 +41,7 @@ def main(path: Path = RESULTS_DIR) -> None:
             shown_as = name if queries == MAIN_QUERIES else f"{name} {queries}"  # one line per request file
             print_queries(shown_as, queries, [row for row in ours if row["queries"] == queries])
         print_runs(name, ours)
+    print_paired(rows)
     print_versions(names, rows)
     print_models(names, rows)
 
@@ -71,7 +73,8 @@ def print_queries(name: str, queries: str, rows: list[dict]) -> None:
               f"  errors {c['errors']}"
               f"  model calls {c['calls']}"
               f"  median first prompt {c['first_prompt_tokens']}, all prompts {c['input_tokens']}")
-    print(f"{name} targets: {judge(counts, queries, *expected)}")
+    if queries != PAIRED["queries"]:  # judged against its baseline run instead, by print_paired
+        print(f"{name} targets: {judge(counts, queries, *expected)}")
     why = Counter(filter(None, map(why_duplicated, rows)))
     if why and any(map(searched, rows)):  # without a search tool there is only one reason
         print(f"{name} duplicates: " + ", ".join(f"{number} {reason}" for reason, number in sorted(
@@ -137,6 +140,63 @@ def judge(counts: dict[int, dict], queries: str, existing: int, look_alike_runs:
                     look_alike_runs - sum(c["look_alikes"] for c in judged))
     return (f"right >= {LIVE['existing_right_min']}: {right}; duplicates <= {LIVE['duplicates_max']}: {duplicates}; "
             f"{look_alike_label(queries)} wrong <= {LIVE['look_alikes_wrong_max']}: {wrong}")
+
+
+def print_paired(rows: list[dict]) -> None:
+    """Each experiment against the baseline run of the same requests, at each size (gates.yaml ``paired``)."""
+    queries, base = PAIRED["queries"], PAIRED["baseline"]
+    path = EVALS_DIR / f"{queries}.yaml"
+    rows = [row for row in rows if row["queries"] == queries]
+    if not path.exists() or not any(row["experiment"] == base for row in rows):
+        return
+    owners = {query["id"]: query["owner"] for query in yaml.safe_load(path.read_text(encoding="utf-8"))["queries"]}
+    for name in sorted({row["experiment"] for row in rows} - {base}):
+        for size in LIVE["agents"]:
+            ours, theirs = (paired_counts([row for row in rows if row["experiment"] == arm and int(row["agents"]) == size],
+                                          owners) for arm in (name, base))
+            print(f"paired {queries}: {name} vs {base}, {size} agents: {paired_verdict(ours, theirs)}")
+        print()
+
+
+def majority(rows: list[dict]) -> str:
+    """The outcome of more than half the answered runs of one request, "split" if none has that many."""
+    answered = [paired_outcome(row) for row in rows if row["outcome"] != "error"]
+    if not answered:
+        return "unanswered"
+    top, number = Counter(answered).most_common(1)[0]
+    return top if number * 2 > len(answered) else "split"
+
+
+def paired_outcome(row: dict) -> str:
+    return "searched_and_chose_nothing" if row["outcome"] == "no_dispatch" and searched(row) else row["outcome"]
+
+
+def paired_counts(rows: list[dict], owners: dict[str, str | None]) -> dict[str, int]:
+    """How many requests, each scored by majority, fall into each count the paired target uses.
+
+    A duplicate is not wrong here: issue #27 reports duplicates but never reverses a default on them."""
+    scores = {qid: majority([row for row in rows if row["id"] == qid]) for qid in owners}
+    return {
+        "unanswered": sum(score == "unanswered" for score in scores.values()),
+        "wrong": sum(score not in ("correct", "duplicate", "unanswered") for score in scores.values()),
+        "new_tasks_to_old_agents": sum(not owners[qid] and score == "wrong_agent" for qid, score in scores.items()),
+        "duplicates": sum(score == "duplicate" for score in scores.values()),
+        "searched_and_chose_nothing": sum(score == "searched_and_chose_nothing" for score in scores.values()),
+    }
+
+
+def paired_verdict(ours: dict[str, int], theirs: dict[str, int]) -> str:
+    """Each judged count against the baseline's plus its allowance, then the counts only reported.
+
+    Open while a request has no answered run in either arm, since it could go either way."""
+    parts = []
+    for count in ("wrong", "new_tasks_to_old_agents"):
+        allowed = theirs[count] + PAIRED[f"{count}_max_over_baseline"]
+        result = "open" if ours["unanswered"] or theirs["unanswered"] else "met" if ours[count] <= allowed else "missed"
+        parts.append(f"{count.replace('_', ' ')} {ours[count]} vs {theirs[count]} (<= {allowed}) {result}")
+    for count in [*PAIRED["report_only"], "unanswered"]:
+        parts.append(f"{count.replace('_', ' ')} {ours[count]} vs {theirs[count]}")
+    return "; ".join(parts)
 
 
 REASONS = ["right agent in the list", "right agent found by search", "right agent not found by search", "never searched"]

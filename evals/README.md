@@ -11,6 +11,7 @@ These test which agent the router picks for a request (the live routing test, T5
 | Compare search methods offline, no API key needed | `python -m evals.compare_search --help` |
 | Targets, agent sizes and repeats | [gates.yaml](gates.yaml) |
 | The requests: the 24 every design used, 2 held out from spec #6, and 24 unseen ones for the next experiment (`--queries`) | [routing_queries.yaml](routing_queries.yaml), [held_out_queries.yaml](held_out_queries.yaml), [unseen_requests.yaml](unseen_requests.yaml) |
+| 37 fresh requests for the paired run, checked first (`--check`) | [fresh_requests.yaml](fresh_requests.yaml), `python -m evals.compare_search --queries evals/fresh_requests.yaml --check` |
 | What each experiment changes | [experiments/](experiments) |
 | Every answer the router gave | [results/](results), one file per experiment |
 | What was decided, and why | [docs/adr/](../docs/adr) |
@@ -57,6 +58,8 @@ Each routed request gets one outcome, from the first agent the router dispatched
 | Any | got no answer from the provider, after retries | `error`, counted apart and never as right or wrong |
 
 A **wrong answer** is any outcome but `correct` and `error`. With 24 requests, 2 sizes and 3 repeats, a full run has 144: 120 existing tasks and 24 new ones. The report lists every wrong answer with its cause and trace, and its targets count three things: existing tasks right at each size, duplicates at each size, and the look-alike new tasks named in `gates.yaml` sent to an old agent.
+
+The fresh requests ([fresh_requests.yaml](fresh_requests.yaml)) are judged differently, by the `paired` target in `gates.yaml`: against a `baseline` run of the same requests, at each size. Each request gets the outcome of more than half its answered runs, or `split`. An experiment may be wrong on at most 1 more request than the baseline, and may send no more new tasks to old agents. Duplicates are only reported, not counted as wrong. A request where the router searched and then chose no agent is counted as wrong, and also reported as its own outcome.
 
 ## Ledger
 

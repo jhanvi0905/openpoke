@@ -3,9 +3,10 @@
 import csv
 
 import pytest
+import yaml
 
 from evals import report as report_module
-from evals.roster_gen import QUERIES
+from evals.roster_gen import EVALS_DIR, QUERIES
 
 REQUESTS = [(size, repeat, query) for size in (100, 1000) for repeat in (1, 2, 3) for query in QUERIES["queries"]]
 
@@ -228,3 +229,53 @@ def test_it_warns_when_the_provider_answered_with_another_model(report):
     rows[3] = {**rows[3], "model_returned": "muse-spark-1.2"}
     [warning] = [line for line in report(rows) if "model_returned" in line]
     assert warning == "Warning: same_item asked for muse-spark-1.3, but 1 rows have model_returned muse-spark-1.2"
+
+
+FRESH = yaml.safe_load((EVALS_DIR / "fresh_requests.yaml").read_text(encoding="utf-8"))["queries"]
+PAIRED = "paired fresh_requests: embedding_search vs baseline, 100 agents:"
+
+
+def paired_run(experiment, runs=None, **other):
+    """A full run of the fresh requests, all correct except ``runs``: (size, id) -> the outcomes of repeats 1 to 3."""
+    return [row(size, repeat, query, (runs or {}).get((size, query["id"]), ["correct"] * 3)[repeat - 1],
+                experiment=experiment, queries="fresh_requests", **other)
+            for size in (100, 1000) for repeat in (1, 2, 3) for query in FRESH]
+
+
+def test_paired_scores_each_request_by_the_majority_of_its_runs(report):
+    one_of_three = {(100, "F01"): ["duplicate", "correct", "correct"]}
+    lines = report(paired_run("baseline"), paired_run("embedding_search", one_of_three))
+    assert starting(lines, PAIRED).endswith("wrong 0 vs 0 (<= 1) met; new tasks to old agents 0 vs 0 (<= 0) met; "
+                                            "duplicates 0 vs 0; searched and chose nothing 0 vs 0; unanswered 0 vs 0")
+
+
+def test_paired_allows_one_more_wrong_request_than_the_baseline(report):
+    wrong = {(100, qid): ["wrong_agent"] * 3 for qid in ("F01", "F02", "F03")}
+    lines = report(paired_run("baseline", {(100, "F01"): ["wrong_agent"] * 3}),
+                   paired_run("embedding_search", {key: wrong[key] for key in list(wrong)[:2]}),
+                   paired_run("short_list", wrong))
+    assert "wrong 2 vs 1 (<= 2) met" in starting(lines, PAIRED)
+    assert "wrong 3 vs 1 (<= 2) missed" in starting(lines, "paired fresh_requests: short_list vs baseline, 100 agents:")
+
+
+def test_paired_allows_no_more_new_tasks_sent_to_old_agents(report):
+    lines = report(paired_run("baseline"), paired_run("embedding_search", {(100, "F30"): ["wrong_agent"] * 3}))
+    assert "wrong 1 vs 0 (<= 1) met; new tasks to old agents 1 vs 0 (<= 0) missed" in starting(lines, PAIRED)
+
+
+def test_paired_reports_duplicates_and_searching_then_choosing_nothing_apart(report):
+    runs = {(100, "F01"): ["duplicate"] * 3, (100, "F02"): ["no_dispatch"] * 3}
+    lines = report(paired_run("baseline"), paired_run("embedding_search", runs, searches="Rohan vendor quote"))
+    assert "wrong 1 vs 0 (<= 1) met" in starting(lines, PAIRED)  # the duplicate is not wrong; choosing nothing is
+    assert "duplicates 1 vs 0; searched and chose nothing 1 vs 0" in starting(lines, PAIRED)
+
+
+def test_paired_is_open_while_a_request_has_no_answer(report):
+    lines = report(paired_run("baseline"), paired_run("embedding_search", {(100, "F05"): ["error"] * 3}))
+    assert starting(lines, PAIRED).startswith(f"{PAIRED} wrong 0 vs 0 (<= 1) open")
+    assert "unanswered 1 vs 0" in starting(lines, PAIRED)
+
+
+def test_paired_requests_are_not_judged_by_the_fixed_targets(report):
+    lines = report(paired_run("baseline"), paired_run("embedding_search"))
+    assert not [line for line in lines if "fresh_requests targets:" in line]
