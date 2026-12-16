@@ -16,6 +16,7 @@ from evals.results_file import NOT_RECORDED, RESULTS_DIR, final, load
 
 # Read here, not through roster_gen, which opens the app's data folders.
 EVALS_DIR = Path(__file__).resolve().parent
+REQUESTS_DIR = EVALS_DIR / "requests"
 GATES = yaml.safe_load((EVALS_DIR / "gates.yaml").read_text(encoding="utf-8"))
 LIVE = GATES["live"]
 MAIN_QUERIES = Path(GATES["queries"]).stem
@@ -90,7 +91,7 @@ def print_queries(name: str, queries: str, rows: list[dict]) -> None:
 
 def load_expected(queries: str) -> tuple[int, int] | None:
     """How many existing tasks a full run has at each size, and how many look-alikes at all sizes."""
-    path = EVALS_DIR / f"{queries}.yaml"
+    path = REQUESTS_DIR / f"{queries}.yaml"
     if not path.exists():
         return None
     asked = yaml.safe_load(path.read_text(encoding="utf-8"))["queries"]
@@ -146,7 +147,7 @@ def judge(counts: dict[int, dict], queries: str, existing: int, look_alike_runs:
 def print_paired(rows: list[dict]) -> None:
     """Each experiment against the baseline run of the same requests, at each size (gates.yaml ``paired``)."""
     queries, base = PAIRED["queries"], PAIRED["baseline"]
-    path = EVALS_DIR / f"{queries}.yaml"
+    path = REQUESTS_DIR / f"{queries}.yaml"
     rows = [row for row in rows if row["queries"] == queries]
     if not path.exists() or not any(row["experiment"] == base for row in rows):
         return

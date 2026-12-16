@@ -10,7 +10,7 @@ Date: 2026-12-16. Status: accepted. Follows [ADR 3](0003-find-agents-by-embeddin
 
 ## What ran
 
-The 37 fresh requests of [#28](https://github.com/jhanvi0905/openpoke/issues/28) ([`fresh_requests.yaml`](../../evals/fresh_requests.yaml)), at 100 and 1,000 agents, with 1 repeat. Each experiment made 74 routed requests, 222 in all, from commit `d42ad3c` on `muse-spark-1.3`. There were no errors. The target is `paired` in [`gates.yaml`](../../evals/gates.yaml), committed before the run.
+The 37 fresh requests of [#28](https://github.com/jhanvi0905/openpoke/issues/28) ([`fresh_requests.yaml`](../../evals/requests/fresh_requests.yaml)), at 100 and 1,000 agents, with 1 repeat. Each experiment made 74 routed requests, 222 in all, from commit `d42ad3c` on `muse-spark-1.3`. There were no errors. The target is `paired` in [`gates.yaml`](../../evals/gates.yaml), committed before the run.
 
 1. `baseline`: the full list.
 2. `embedding_search`: the short list ranked by embeddings, which is ADR 3's default.

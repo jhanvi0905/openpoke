@@ -306,7 +306,7 @@ def test_a_practice_run_costs_nothing_and_saves_nothing(run, router, name, capsy
 
 
 def test_a_practice_run_accepts_the_unseen_requests(run, router, capsys):
-    assert run("baseline", "--practice", "--queries", EVALS_DIR / "unseen_requests.yaml") == []
+    assert run("baseline", "--practice", "--queries", EVALS_DIR / "requests" / "unseen_requests.yaml") == []
     assert "existing tasks right 60/60" in " ".join(capsys.readouterr().out.split())
 
 
@@ -396,7 +396,7 @@ def test_a_paid_run_writes_its_manifest_before_its_first_request(run, router, tm
                                   "attempts": 4, "temperature": 0}
     assert saved["retrieval"] == {"search_method": "not used", "embedding_model": "not used", "fastembed": "not used",
                                   "card_text": "not used"}
-    assert saved["data"]["queries"]["path"] == "evals/routing_queries.yaml"
+    assert saved["data"]["queries"]["path"] == "evals/requests/routing_queries.yaml"
     assert re.fullmatch(r"[0-9a-f]{64}", saved["data"]["queries"]["sha256"])
     assert saved["data"]["gates"]["targets"]["existing_right_min"] == 58
     assert (saved["data"]["sizes"], saved["data"]["repeats"]) == ([100], [1])
@@ -445,7 +445,7 @@ def test_the_requests_come_from_gates_yaml(run, tmp_path):
 
     run("baseline", *ONE, "--out", tmp_path / "out.csv")
     [row] = read(tmp_path / "out.csv")
-    assert f"evals/{row['queries']}.yaml" == GATES["queries"]
+    assert f"evals/requests/{row['queries']}.yaml" == GATES["queries"]
 
 
 def test_other_queries_run_in_the_same_worlds(run, tmp_path):

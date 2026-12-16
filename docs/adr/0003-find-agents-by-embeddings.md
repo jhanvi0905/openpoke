@@ -10,6 +10,8 @@ Status update, 2026-12-16: the paired run of [#29](https://github.com/jhanvi0905
 
 ## Decision
 
+*This was the decision before the live runs. It is superseded by [Live runs](#live-runs-22): embeddings are now the app's default.*
+
 Embeddings only, ranked by cosine similarity, is the method that gets paid live runs. Hybrid also passed the mark but missed Q13 in every world. BM25 stays the app's default until the live runs say otherwise.
 
 Nothing in the app uses the new rankers yet. Wiring them in, behind `ROUTER_SEARCH`, is [#20](https://github.com/jhanvi0905/openpoke/issues/20).
@@ -66,7 +68,7 @@ N02's trap is listed by every method, as it is today. N01's trap is new: BM25 di
 
 ## Unseen requests (#15)
 
-Run after the decision, on [`unseen_requests.yaml`](../../evals/unseen_requests.yaml), in the same worlds and with the same pass mark. Nothing above was changed because of it. Owner listed, of 60 (20 requests, 3 seeds):
+Run after the decision, on [`unseen_requests.yaml`](../../evals/requests/unseen_requests.yaml), in the same worlds and with the same pass mark. Nothing above was changed because of it. Owner listed, of 60 (20 requests, 3 seeds):
 
 | Method | 100 agents | 1,000 agents | Per seed at 1,000 | Missed at 1,000 | Passes |
 |---|---|---|---|---|---|
@@ -113,7 +115,7 @@ On the 24 unseen requests, at 100 and 1,000 agents with 3 repeats. The baseline 
 | Both | Wrong answers in total, of 144 | 22, 25 | 34 | 15 | |
 | 1,000 | First prompt | 14,150 tokens | 3,612 tokens | 3,587 tokens | report only |
 
-The two baseline runs differ by at most 1 in any cell. With embeddings, the right agent reached the router in 120 of 120 existing-task runs, against 105 with BM25. All 15 of its wrong answers, of 144, were the router's decision, not search. How answers are scored: [evals/README.md](../../evals/README.md#how-answers-are-scored).
+The two baseline runs differ by at most 1 in any cell. With embeddings, the right agent reached the router in 120 of 120 existing-task runs, against 105 with BM25. All 15 of its wrong answers, of 144, were the router's decision, not search. How answers are scored: [evals/README.md](../../evals/README.md#graders-and-targets).
 
 ### Decision: sending a new task to an old agent is worse than making a duplicate agent
 

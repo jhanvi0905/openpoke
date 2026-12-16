@@ -12,7 +12,7 @@ from evals.results_file import RESULTS_DIR, load
 from server.services.execution import agent_search
 from test_eval_run import router, run  # noqa: F401
 
-FRESH = ("--queries", "evals/fresh_requests.yaml", "--sizes", 100, "--repeats", 1, "--max-requests", 1)
+FRESH = ("--queries", "evals/requests/fresh_requests.yaml", "--sizes", 100, "--repeats", 1, "--max-requests", 1)
 
 
 def words_embedder(texts: list[str]) -> list[list[float]]:

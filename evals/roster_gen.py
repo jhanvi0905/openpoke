@@ -15,6 +15,7 @@ import yaml
 from server.services.execution.log_store import _encode_payload, agent_slug
 
 EVALS_DIR = Path(__file__).resolve().parent
+REQUESTS_DIR = EVALS_DIR / "requests"  # the request sets, one YAML file each
 GATES = yaml.safe_load((EVALS_DIR / "gates.yaml").read_text(encoding="utf-8"))
 QUERIES_PATH = EVALS_DIR.parent / GATES["queries"]
 QUERIES = yaml.safe_load(QUERIES_PATH.read_text(encoding="utf-8"))

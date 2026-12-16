@@ -25,7 +25,7 @@ from pathlib import Path
 from evals import experiments
 from evals.results_file import NOT_RECORDED, RESULTS_DIR, load
 from evals.run import APP_DEFAULTS, WORK_DIR, agent_list, run_search
-from evals.roster_gen import EVALS_DIR, make_world
+from evals.roster_gen import EVALS_DIR, REQUESTS_DIR, make_world
 from server.config import get_settings
 from server.services.execution import log_store, roster
 from server.services.execution.log_store import agent_slug
@@ -76,7 +76,7 @@ def queries_of(stem: str) -> dict[str, dict]:
     import yaml
 
     return {query["id"]: query for query in
-            yaml.safe_load((EVALS_DIR / f"{stem}.yaml").read_text(encoding="utf-8"))["queries"]}
+            yaml.safe_load((REQUESTS_DIR / f"{stem}.yaml").read_text(encoding="utf-8"))["queries"]}
 
 
 def check(rows: list[dict]) -> dict:
