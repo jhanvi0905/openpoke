@@ -113,9 +113,14 @@ On the 24 unseen requests, at 100 and 1,000 agents with 3 repeats. The baseline 
 
 The two baseline runs differ by at most 1 in any cell. With embeddings, the right agent reached the router in 120 of 120 existing-task runs, against 105 with BM25. All 15 of its wrong answers, of 144, were the router's decision, not search. How answers are scored: [evals/README.md](../../evals/README.md#how-answers-are-scored).
 
-### Decision: a new task sent to an old agent is the worse error
+### Decision: sending a new task to an old agent is worse than making a duplicate agent
 
-When the two errors trade off, sending a new task to an old agent counts as worse than making a duplicate agent. Why:
+The router can make two opposite errors, and changing its reuse rule trades one for the other (`stricter_rule`, `same_item`):
+
+- **Wrong reuse:** a new task sent to an existing agent. Example: "Rohan has a fresh quote for a security audit" sent to "Rohan vendor quote".
+- **Duplicate:** an existing task given a new agent instead of the one that did the earlier work. Example: "Let Nital know I'll bring tote bags to the farmers market" given a new "Nital farmers market tote bags" agent instead of "Nital weekend plans".
+
+When the two trade off, wrong reuse counts as the worse. Why:
 
 - **It costs more tokens, and the cost grows.** An execution agent replays its history on every run: 837 tokens with no history, about 126 more per past request (T1's short synthetic entries, so real costs are higher). A wrongly reused agent carries the old history on every later run of both tasks. A duplicate starts empty, so it runs cheaper.
 - **It fails silently and permanently.** The old agent is anchored on the old task, so it may answer about the old quote instead of the new audit, and nobody notices. Its mixed history cannot be split. A duplicate lacks context, which shows up as a search or a question, and it can be merged later.
