@@ -435,7 +435,9 @@ def test_a_manifest_is_never_overwritten(run, router, tmp_path, monkeypatch):
 
 def test_a_practice_run_prints_its_config_version_and_writes_no_manifest(run, router, capsys):
     run("baseline", "--practice")
-    assert re.search(r"config_version [0-9a-f]{12}", capsys.readouterr().out)
+    out = capsys.readouterr().out
+    [version] = re.findall(r"config_version ([0-9a-f]{12})", out)
+    assert f"baseline runs: practice (config {version})" in out
     assert manifests() == []
 
 

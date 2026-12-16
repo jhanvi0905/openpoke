@@ -396,10 +396,11 @@ async def main(args: argparse.Namespace) -> None:
     run_id, version = this_run["run"]["run_id"], this_run["config_version"]
     if args.practice:
         print(f"Practice: config_version {version}. No manifest is written.")
+        run_id = "practice"
     else:
         print(f"Manifest: {os.path.relpath(manifest.write(this_run), observability._REPO_ROOT)} "
               f"(config_version {version})", flush=True)
-        run.update(run_id=run_id, config_version=version)
+    run.update(run_id=run_id, config_version=version)
     run_tags = () if args.practice else (f"run:{run_id}", f"config:{version}")
 
     async def route_and_save(query: dict, prompt: list, method: str | None, n: int, repeat: int, known: set[str]) -> None:
