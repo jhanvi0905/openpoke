@@ -183,8 +183,12 @@ class WorkingMemoryLog:
     ) -> str:
         snapshot = state or self.load_summary_state()
         entries = snapshot.unsummarized_entries
-        if max_entries:
-            entries = entries[-max_entries:]
+        if max_entries is not None and len(entries) > max_entries:
+            logger.warning(
+                "router history capped",
+                extra={"dropped": len(entries) - max_entries, "kept": max_entries},
+            )
+            entries = entries[-max_entries:] if max_entries > 0 else []
         parts: List[str] = []
 
         summary_text = (snapshot.summary_text or "").strip()

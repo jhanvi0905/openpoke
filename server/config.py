@@ -143,6 +143,10 @@ class Settings(BaseModel):
         return (self.docs_url or "/docs") if self.enable_docs else None
 
     @property
+    def conversation_history_cap(self) -> int:
+        return self.conversation_summary_threshold + max(self.conversation_summary_tail_size, 0)
+
+    @property
     def summarization_enabled(self) -> bool:
         """Flag indicating conversation summarisation is active."""
         return self.conversation_summary_threshold > 0

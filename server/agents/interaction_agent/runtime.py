@@ -348,8 +348,7 @@ class InteractionAgentRuntime:
     def _load_conversation_transcript(self) -> str:
         if self.settings.summarization_enabled:
             rendered = self.working_memory_log.render_transcript(
-                max_entries=self.settings.conversation_summary_threshold
-                + max(self.settings.conversation_summary_tail_size, 0)
+                max_entries=self.settings.conversation_history_cap
             )
             if rendered.strip():
                 return rendered
