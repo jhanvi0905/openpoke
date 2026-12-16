@@ -1,4 +1,4 @@
-"""T1: an execution agent's prompt must not grow with its past, or repeat the current request."""
+"""T1: an execution agent's prompt must stay bounded as its past grows, keep short histories whole, and not repeat the current request."""
 
 import asyncio
 
@@ -33,10 +33,15 @@ def prompt_after(agent_stores, sent_prompts):
     return build
 
 
-def test_prompt_stays_flat_as_history_grows(prompt_after):
-    sizes = {count: len(prompt_after(count)) for count in (5, 20, 50)}
-    ratio = sizes[50] / sizes[5]
-    assert ratio <= T1["growth_ratio_n50_over_n5_max"], f"prompt characters by past requests: {sizes}"
+def test_prompt_stays_bounded_as_history_grows(prompt_after):
+    sizes = {count: len(prompt_after(count)) for count in (50, 500)}
+    ratio = sizes[500] / sizes[50]
+    assert ratio <= T1["growth_ratio_n500_over_n50_max"], f"prompt characters by past requests: {sizes}"
+
+
+def test_short_histories_are_shown_in_full(prompt_after):
+    """Keeps a bound from passing by dropping history: the first turn's draft is still there."""
+    assert "draft 000 saved" in prompt_after(T1["every_turn_shown_up_to"])
 
 
 @pytest.mark.parametrize("count", [5, 20, 50])

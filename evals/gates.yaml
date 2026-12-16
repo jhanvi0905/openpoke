@@ -2,10 +2,12 @@
 # Amended 2026-12-15 for issue #14: the live targets are those of issue #6, set before the experiments ran.
 # The old live limit of 10 listed agents was dropped: T2's rendered_max below already sets it.
 # Amended 2026-12-15 for issue #15: look-alikes are listed per request file, so unseen_requests.yaml is judged on its own two.
+# Amended 2026-12-16 for issue #31 (ADR 4): T1's 5-to-50 ratio allowed at most about 4 turns and passed with no history.
+# It now checks growth from 50 to 500 past requests, and that an agent with up to 6 past turns (the most seen) sees all of them.
 K: {relevant: 5, recent: 5}
 queries: evals/routing_queries.yaml   # 20 old-owner (half paraphrased) + 3-5 no-owner
 deterministic:   # baseline fails on size; fix must pass
-  T1: {growth_ratio_n50_over_n5_max: 1.05, current_request_duplicated: false}
+  T1: {growth_ratio_n500_over_n50_max: 1.05, current_request_duplicated: false, every_turn_shown_up_to: 6}
   T2: {recall_at_10_min: 0.90, rendered_max: 10, list_tokens_at_1000_max_ratio_vs_baseline: 0.10, edited_agent_found: true, variants_to_entries: 1, legacy_and_duplicate_rosters_load: true}
   sprawl: {entries_equal_distinct_slugs: true, logs_equal_entries: true}
 live:            # every experiment in evals/experiments; the minimum and duplicates apply at each size
