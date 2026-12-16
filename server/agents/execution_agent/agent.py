@@ -1,9 +1,10 @@
 """Execution Agent implementation."""
 
 from pathlib import Path
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, Iterable, List, Tuple
 
 from ...services.execution import get_execution_agent_logs
+from ...services.execution.log_store import format_entries
 from ...logging_config import logger
 from ...observability import prompt_version
 
@@ -36,21 +37,14 @@ PROMPT_VERSION = prompt_version(SYSTEM_PROMPT_TEMPLATE)
 class ExecutionAgent:
     """Manages state and history for an execution agent."""
 
-    # Initialize execution agent with name, conversation limits, and log store access
-    def __init__(
-        self,
-        name: str,
-        conversation_limit: Optional[int] = None
-    ):
+    def __init__(self, name: str):
         """
         Initialize an execution agent.
 
         Args:
             name: Human-readable agent name (e.g., 'conversation with keith')
-            conversation_limit: Optional limit on past conversations to include (None = all)
         """
         self.name = name
-        self.conversation_limit = conversation_limit
         self._log_store = get_execution_agent_logs()
 
     # Generate system prompt template with agent name and purpose derived from name
@@ -63,41 +57,22 @@ class ExecutionAgent:
             agent_purpose=agent_purpose
         )
 
-    # Combine base system prompt with conversation history, applying conversation limits
-    def build_system_prompt_with_history(self) -> str:
+    # Combine base system prompt with this agent's past turns
+    def build_system_prompt_with_history(self, current_request: str) -> str:
         """
-        Build system prompt including agent history.
+        Build the system prompt with this agent's past turns.
 
-        Returns:
-            System prompt with embedded history transcript
+        The app logs the current request before running it, but it is sent as the
+        user message, so it is left out here.
         """
         base_prompt = self.build_system_prompt()
-
-        # Load history transcript
-        transcript = self._log_store.load_transcript(self.name)
-
-        if transcript:
-            # Apply conversation limit if needed
-            if self.conversation_limit and self.conversation_limit > 0:
-                # Parse entries and limit them
-                lines = transcript.split('\n')
-                request_count = sum(1 for line in lines if '<agent_request' in line)
-
-                if request_count > self.conversation_limit:
-                    # Find where to cut
-                    kept_requests = 0
-                    cutoff_index = len(lines)
-                    for i in range(len(lines) - 1, -1, -1):
-                        if '<agent_request' in lines[i]:
-                            kept_requests += 1
-                            if kept_requests == self.conversation_limit:
-                                cutoff_index = i
-                                break
-                    transcript = '\n'.join(lines[cutoff_index:])
-
-            return f"{base_prompt}\n\n# Execution History\n\n{transcript}"
-
-        return base_prompt
+        turns = _split_turns(self._log_store.iter_entries(self.name))
+        if turns and turns[-1] == [("agent_request", turns[-1][0][1], current_request)]:
+            turns.pop()  # the current request, not yet answered
+        if not turns:
+            return base_prompt
+        transcript = format_entries(entry for turn in turns for entry in turn)
+        return f"{base_prompt}\n\n# Execution History\n\n{transcript}"
 
     # Format current instruction as user message for LLM consumption
     def build_messages_for_llm(self, current_instruction: str) -> List[Dict[str, str]]:
@@ -125,3 +100,13 @@ class ExecutionAgent:
         self._log_store.record_action(self.name, f"Calling {tool_name} with: {arguments[:200]}")
         # Record the tool response
         self._log_store.record_tool_response(self.name, tool_name, result[:500])
+
+
+def _split_turns(entries: Iterable[Tuple[str, str, str]]) -> List[List[Tuple[str, str, str]]]:
+    """Group log entries into turns, each starting at a request."""
+    turns: List[List[Tuple[str, str, str]]] = []
+    for entry in entries:
+        if entry[0] == "agent_request" or not turns:
+            turns.append([])
+        turns[-1].append(entry)
+    return turns

@@ -209,7 +209,7 @@ def test_full_turn_records_promised_attributes(exporter, monkeypatch):
     assert _meta(execution, "agent_slug") == "invoice-email"
     assert _meta(execution, "is_new_agent") is True
     assert _meta(execution, "prior_requests") == 0
-    assert _meta(execution, "history_chars") > 0  # the history already holds this request
+    assert _meta(execution, "history_chars") == 0  # the request is the message, not history
     assert _meta(execution, "queue_wait_ms") >= 0
     assert _meta(execution, "success") is True
     assert _meta(execution, "result_id")

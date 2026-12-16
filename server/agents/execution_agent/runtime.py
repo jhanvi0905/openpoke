@@ -79,9 +79,8 @@ class ExecutionAgentRuntime:
         """Execute the agent with given instructions."""
         try:
             # Build system prompt with history
-            system_prompt = self.agent.build_system_prompt_with_history()
+            system_prompt = self.agent.build_system_prompt_with_history(instructions)
             base_prompt = self.agent.build_system_prompt()
-            # Includes the current request, which is logged before the run starts.
             history_chars = len(system_prompt) - len(base_prompt)
             helper_labels.set({**helper_labels.get(), "history_chars": history_chars})
             get_langfuse().update_current_span(
