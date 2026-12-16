@@ -89,7 +89,9 @@ def test_the_saved_results_explain_the_published_duplicates(saved):
 def test_the_saved_results_say_how_often_search_found_the_right_agent(saved):
     assert [line for line in saved if " search: " in line] == [
         "bm25_search search: found the right agent in 91 of 96 existing-task runs that searched",
-        "short_list search: found the right agent in 12 of 20 existing-task runs that searched"]
+        "embedding_search unseen_requests search: found the right agent in 22 of 23 existing-task runs that searched",
+        "short_list search: found the right agent in 12 of 20 existing-task runs that searched",
+        "short_list unseen_requests search: found the right agent in 23 of 41 existing-task runs that searched"]
 
 
 def test_the_saved_held_out_requests_are_reported_apart(saved):
@@ -165,7 +167,8 @@ def test_it_warns_when_results_come_from_different_app_versions(report, saved):
     [unknown] = warnings(ours, results(experiment="baseline", app_commit="not recorded", app_prompt="not recorded"))
     assert "baseline: not recorded" in unknown and "cannot be compared" in unknown
     assert warnings(results(app_commit="not recorded", app_prompt="not recorded")) == []
-    assert [line for line in saved if line.startswith("Warning")] == []  # nothing recorded yet, so nothing to compare
+    [saved_warning] = [line for line in saved if line.startswith("Warning")]  # older runs recorded no version
+    assert "not recorded" in saved_warning and "baseline_rerun: 08c5e5e" in saved_warning
 
 
 QUERY = {query["id"]: query for query in QUERIES["queries"]}

@@ -37,7 +37,8 @@ def main(path: Path = RESULTS_DIR) -> None:
     for name in names:
         ours = [row for row in rows if row["experiment"] == name]
         for queries in sorted({row["queries"] for row in ours}, key=lambda queries: queries != MAIN_QUERIES):
-            print_queries(name, queries, [row for row in ours if row["queries"] == queries])
+            shown_as = name if queries == MAIN_QUERIES else f"{name} {queries}"  # one line per request file
+            print_queries(shown_as, queries, [row for row in ours if row["queries"] == queries])
         print_runs(name, ours)
     print_versions(names, rows)
     print_models(names, rows)
@@ -54,8 +55,8 @@ def print_queries(name: str, queries: str, rows: list[dict]) -> None:
     if not expected:  # nothing to judge, such as the held-out new tasks
         answered = [row for row in rows if row["outcome"] != "error"]
         right = sum(row["outcome"] == "correct" for row in answered)
-        print(f"{name} {queries}: right {right}/{len(answered)}  errors {len(rows) - len(answered)}")
-        print_wrong_answers(f"{name} {queries}", rows)
+        print(f"{name}: right {right}/{len(answered)}  errors {len(rows) - len(answered)}")
+        print_wrong_answers(name, rows)
         print()
         return
     counts = {}
