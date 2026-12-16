@@ -62,7 +62,7 @@ The app names `anthropic/claude-sonnet-4`, which the Anthropic API retired on 20
 | 1,000 | Duplicates, reported only | 1 | 0 | |
 | 1,000 | Median first prompt | 21,956 tokens | 5,067 tokens | report only |
 
-**The default holds on a Claude router.** Both look-alike invoices (F30 and F35) and F34's catering went to old agents with the full list. With the short list, only F30 and F35 did. F23 was duplicated at both sizes with the full list, and never with the short list. Token counts are higher than `muse-spark-1.3`'s for the same text because the tokenizers differ. The cut is the same: 77% at 1,000 agents.
+**The default holds on a Claude router.** Both look-alike invoices (F30 and F35) and F34's catering went to old agents with the full list. With the short list, only F35 at both sizes and F30 at 1,000 only did. F23 was duplicated at both sizes with the full list, and never with the short list. Token counts are higher than `muse-spark-1.3`'s for the same text, likely because the tokenizers differ; this run does not test that. The cut is similar: 77% at 1,000 agents here, 75% on `muse-spark-1.3`.
 
 ## Limits
 
