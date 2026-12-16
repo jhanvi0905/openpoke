@@ -30,6 +30,10 @@ You have access to Gmail tools to help complete your tasks. When given instructi
 
 Be thorough, accurate, and efficient in your execution."""
 
+# Turns shown in full; older ones become a one-line note, so the prompt stops
+# growing. No real agent has passed 6 past requests (ADR 4).
+RECENT_TURNS = 10
+
 # Hash of the template, so every agent shares a version until the wording changes.
 PROMPT_VERSION = prompt_version(SYSTEM_PROMPT_TEMPLATE)
 
@@ -71,8 +75,11 @@ class ExecutionAgent:
             turns.pop()  # the current request, not yet answered
         if not turns:
             return base_prompt
-        transcript = format_entries(entry for turn in turns for entry in turn)
-        return f"{base_prompt}\n\n# Execution History\n\n{transcript}"
+        older, recent = turns[:-RECENT_TURNS], turns[-RECENT_TURNS:]
+        history = format_entries(entry for turn in recent for entry in turn)
+        if older:
+            history = f"{_summarize(older)}\n\n{history}"
+        return f"{base_prompt}\n\n# Execution History\n\n{history}"
 
     # Format current instruction as user message for LLM consumption
     def build_messages_for_llm(self, current_instruction: str) -> List[Dict[str, str]]:
@@ -110,3 +117,9 @@ def _split_turns(entries: Iterable[Tuple[str, str, str]]) -> List[List[Tuple[str
             turns.append([])
         turns[-1].append(entry)
     return turns
+
+
+def _summarize(turns: List[List[Tuple[str, str, str]]]) -> str:
+    """Stands in for turns no longer shown: how many, since when, and the request that started the agent."""
+    first = turns[0][0]
+    return f"{len(turns)} earlier requests since {first[1]} are not shown. The first was:\n" + format_entries([first])
