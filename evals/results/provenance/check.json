@@ -1,0 +1,431 @@
+{
+  "columns": {
+    "baseline": {
+      "columns": {
+        "agents_listed": {
+          "match": 144,
+          "differ": 0,
+          "not recorded": 0,
+          "not applicable": 0
+        },
+        "list_chars": {
+          "match": 144,
+          "differ": 0,
+          "not recorded": 0,
+          "not applicable": 0
+        },
+        "owner_listed": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 144,
+          "not applicable": 0
+        },
+        "owner_found": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 144,
+          "not applicable": 0
+        }
+      },
+      "mismatches": []
+    },
+    "bm25_search": {
+      "columns": {
+        "agents_listed": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 144,
+          "not applicable": 0
+        },
+        "list_chars": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 144,
+          "not applicable": 0
+        },
+        "owner_listed": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 144,
+          "not applicable": 0
+        },
+        "owner_found": {
+          "match": 106,
+          "differ": 0,
+          "not recorded": 0,
+          "not applicable": 38
+        }
+      },
+      "mismatches": []
+    },
+    "same_item": {
+      "columns": {
+        "agents_listed": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 144,
+          "not applicable": 0
+        },
+        "list_chars": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 144,
+          "not applicable": 0
+        },
+        "owner_listed": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 144,
+          "not applicable": 0
+        },
+        "owner_found": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 0,
+          "not applicable": 144
+        }
+      },
+      "mismatches": []
+    },
+    "short_list": {
+      "columns": {
+        "agents_listed": {
+          "match": 156,
+          "differ": 0,
+          "not recorded": 0,
+          "not applicable": 0
+        },
+        "list_chars": {
+          "match": 156,
+          "differ": 0,
+          "not recorded": 0,
+          "not applicable": 0
+        },
+        "owner_listed": {
+          "match": 156,
+          "differ": 0,
+          "not recorded": 0,
+          "not applicable": 0
+        },
+        "owner_found": {
+          "match": 48,
+          "differ": 0,
+          "not recorded": 0,
+          "not applicable": 108
+        }
+      },
+      "mismatches": []
+    },
+    "stricter_rule": {
+      "columns": {
+        "agents_listed": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 144,
+          "not applicable": 0
+        },
+        "list_chars": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 144,
+          "not applicable": 0
+        },
+        "owner_listed": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 144,
+          "not applicable": 0
+        },
+        "owner_found": {
+          "match": 0,
+          "differ": 0,
+          "not recorded": 0,
+          "not applicable": 144
+        }
+      },
+      "mismatches": []
+    }
+  },
+  "prompt_offsets": {
+    "bm25_search": {
+      "overall": [
+        -10742,
+        -10736,
+        -10735,
+        -835,
+        -831,
+        -825
+      ],
+      "per world": {
+        "100 agents, repeat 1": [
+          -831
+        ],
+        "100 agents, repeat 2": [
+          -825
+        ],
+        "100 agents, repeat 3": [
+          -835
+        ],
+        "1000 agents, repeat 1": [
+          -10736
+        ],
+        "1000 agents, repeat 2": [
+          -10735
+        ],
+        "1000 agents, repeat 3": [
+          -10742
+        ]
+      }
+    },
+    "same_item": {
+      "overall": [
+        -23
+      ],
+      "per world": {
+        "100 agents, repeat 1": [
+          -23
+        ],
+        "100 agents, repeat 2": [
+          -23
+        ],
+        "100 agents, repeat 3": [
+          -23
+        ],
+        "1000 agents, repeat 1": [
+          -23
+        ],
+        "1000 agents, repeat 2": [
+          -23
+        ],
+        "1000 agents, repeat 3": [
+          -23
+        ]
+      }
+    },
+    "short_list": {
+      "overall": [
+        -10680,
+        -10674,
+        -10673,
+        -10581,
+        -10575,
+        -10574,
+        -10563,
+        -10553,
+        -10551,
+        -10550,
+        -10549,
+        -10548,
+        -10547,
+        -10546,
+        -10545,
+        -10544,
+        -10543,
+        -10542,
+        -10541,
+        -10540,
+        -10539,
+        -10538,
+        -10536,
+        -10535,
+        -10534,
+        -10533,
+        -10532,
+        -10531,
+        -10530,
+        -10529,
+        -10528,
+        -10527,
+        -10526,
+        -10524,
+        -10523,
+        -10521,
+        -10520,
+        -773,
+        -769,
+        -763,
+        -690,
+        -687,
+        -664,
+        -663,
+        -657,
+        -656,
+        -655,
+        -652,
+        -647,
+        -646,
+        -645,
+        -643,
+        -642,
+        -641,
+        -639,
+        -637,
+        -636,
+        -635,
+        -634,
+        -633,
+        -632,
+        -631,
+        -630,
+        -628,
+        -626,
+        -625,
+        -624,
+        -623,
+        -622,
+        -620,
+        -619,
+        -618,
+        -614,
+        -613,
+        -610
+      ],
+      "per world": {
+        "100 agents, repeat 1": [
+          -769,
+          -690,
+          -663,
+          -652,
+          -643,
+          -642,
+          -641,
+          -639,
+          -637,
+          -635,
+          -634,
+          -632,
+          -631,
+          -630,
+          -628,
+          -624,
+          -619
+        ],
+        "100 agents, repeat 2": [
+          -763,
+          -657,
+          -643,
+          -636,
+          -635,
+          -633,
+          -632,
+          -631,
+          -628,
+          -626,
+          -625,
+          -624,
+          -622,
+          -620,
+          -618,
+          -614,
+          -613,
+          -610
+        ],
+        "100 agents, repeat 3": [
+          -773,
+          -687,
+          -664,
+          -656,
+          -655,
+          -647,
+          -646,
+          -645,
+          -643,
+          -642,
+          -641,
+          -639,
+          -636,
+          -635,
+          -634,
+          -632,
+          -628,
+          -624,
+          -623
+        ],
+        "1000 agents, repeat 1": [
+          -10674,
+          -10575,
+          -10547,
+          -10545,
+          -10544,
+          -10543,
+          -10542,
+          -10541,
+          -10540,
+          -10539,
+          -10536,
+          -10535,
+          -10533,
+          -10529,
+          -10527,
+          -10524,
+          -10521
+        ],
+        "1000 agents, repeat 2": [
+          -10673,
+          -10574,
+          -10546,
+          -10544,
+          -10543,
+          -10542,
+          -10541,
+          -10540,
+          -10538,
+          -10535,
+          -10534,
+          -10532,
+          -10531,
+          -10530,
+          -10528,
+          -10526,
+          -10523,
+          -10520
+        ],
+        "1000 agents, repeat 3": [
+          -10680,
+          -10581,
+          -10563,
+          -10553,
+          -10551,
+          -10550,
+          -10549,
+          -10548,
+          -10546,
+          -10545,
+          -10542,
+          -10541,
+          -10540,
+          -10539,
+          -10535,
+          -10533,
+          -10530,
+          -10527
+        ]
+      }
+    },
+    "stricter_rule": {
+      "overall": [
+        -10
+      ],
+      "per world": {
+        "100 agents, repeat 1": [
+          -10
+        ],
+        "100 agents, repeat 2": [
+          -10
+        ],
+        "100 agents, repeat 3": [
+          -10
+        ],
+        "1000 agents, repeat 1": [
+          -10
+        ],
+        "1000 agents, repeat 2": [
+          -10
+        ],
+        "1000 agents, repeat 3": [
+          -10
+        ]
+      }
+    }
+  }
+}
