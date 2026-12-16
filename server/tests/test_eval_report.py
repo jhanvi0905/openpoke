@@ -183,10 +183,10 @@ def test_every_wrong_answer_is_listed_with_its_cause(report):
         f"| Q16 | 1000 | 1 | {QUERY['Q16']['owner']} | Team retreat food | no | retreat food | no | retrieval | https://lf/t1 |",
         "| N02 | 1000 | 1 | a new agent | Nital project budget reply | n/a | never | n/a | decision | none |",
         f"| Q05 | 1000 | 1 | {QUERY['Q05']['owner']} | Meera invoice 4821 | no | pnr | yes | decision | https://lf/t1 |",
+        f"| Q12 | 1000 | 1 | {QUERY['Q12']['owner']} | New one | yes | not recorded | not recorded | decision "
+        "| not recorded |",  # same_item showed every agent
         f"| Q19 | 1000 | 1 | {QUERY['Q19']['owner']} | Mom reminder evening | yes | mother | yes | decision | https://lf/t1 |",
-        f"| Q12 | 1000 | 1 | {QUERY['Q12']['owner']} | New one | not recorded | not recorded | not recorded | unknown "
-        "| not recorded |",
-        "same_item causes: retrieval 2 (Q13 ×1, Q16 ×1); decision 3 (N02 ×1, Q05 ×1, Q19 ×1); unknown 1 (Q12 ×1)",
+        "same_item causes: retrieval 2 (Q13 ×1, Q16 ×1); decision 4 (N02 ×1, Q05 ×1, Q12 ×1, Q19 ×1)",
     ]
 
 
@@ -207,29 +207,8 @@ def test_each_run_is_named_with_its_config_version(report):
     assert not [line for line in lines if "model_returned" in line]
 
 
-def test_runs_saved_before_manifests_say_so_and_point_to_the_reconstructed_one(saved):
-    assert starting(saved, "short_list runs: ") == (
-        "short_list runs: not recorded; reconstructed: evals/manifests/reconstructed/short_list.json")
-
-
 def test_it_warns_when_the_provider_answered_with_another_model(report):
     rows = results(model="muse-spark-1.3", model_returned="muse-spark-1.3")
     rows[3] = {**rows[3], "model_returned": "muse-spark-1.2"}
     [warning] = [line for line in report(rows) if "model_returned" in line]
     assert warning == "Warning: same_item asked for muse-spark-1.3, but 1 rows have model_returned muse-spark-1.2"
-
-
-def test_two_manifests_can_be_diffed(tmp_path, capsys, monkeypatch):
-    import json
-
-    from evals import manifest
-
-    monkeypatch.setattr(manifest, "MANIFESTS_DIR", tmp_path)
-    a = {"run": {"run_id": "a"}, "config": {"model": "m", "system_prompt": "x" * 100}, "retrieval": {}}
-    b = {"run": {"run_id": "b"}, "config": {"model": "m", "system_prompt": "y" * 100}, "retrieval": {}}
-    for item in (a, b):
-        (tmp_path / f"{item['run']['run_id']}.json").write_text(json.dumps(item))
-    report_module.cli(["--diff", "a", "b"])
-    out = capsys.readouterr().out.splitlines()
-    assert len(out) == 2 and out[0].startswith("config.system_prompt: 100 chars, sha256 ")
-    assert out[1] == "run.run_id: a -> b"

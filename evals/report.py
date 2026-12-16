@@ -1,21 +1,16 @@
 """Compare every experiment with the live targets in gates.yaml. Reads saved files; makes no model calls.
 
     python -m evals.report
-    python -m evals.report --diff <run_a> <run_b>   # the manifest fields that differ; a run_id or an experiment name
 
 A target is "open" while requests without an answer could still decide it.
 """
 
-import argparse
-import json
-import sys
 from collections import Counter
 from pathlib import Path
 from statistics import mean, median
 
 import yaml
 
-from evals import manifest
 from evals.results_file import NOT_RECORDED, RESULTS_DIR, final, load
 
 # Read here, not through roster_gen, which opens the app's data folders.
@@ -158,10 +153,19 @@ def why_duplicated(row: dict) -> str | None:
 CAUSES = ["retrieval", "decision", "unknown"]
 
 
+SHOWS_EVERY_AGENT = {"baseline", "same_item", "stricter_rule"}  # so the owner was listed, though not saved
+
+
+def owner_listed(row: dict) -> str:
+    if row["owner_listed"] == NOT_RECORDED and row.get("experiment") in SHOWS_EVERY_AGENT:
+        return "True"
+    return row["owner_listed"]
+
+
 def cause(row: dict) -> str:
     """Why a request went to the wrong agent: the right one never reached the router (retrieval), or it did and the
     router chose another (decision). A new task sent to an existing agent had nothing to find, so it is a decision."""
-    if not row["owner"] or "True" in (row["owner_listed"], row["owner_found"]):
+    if not row["owner"] or "True" in (owner_listed(row), row["owner_found"]):
         return "decision"
     if NOT_RECORDED in (row["owner_listed"], row["owner_found"], row["searches"]):
         return "unknown"
@@ -184,7 +188,7 @@ def print_wrong_answers(label: str, rows: list[dict]) -> None:
     for row in wrong:
         new = not row["owner"]
         cells = [row["id"], row["agents"], row["repeat"], row["owner"] or "a new agent", row["chosen"] or "(none)",
-                 "n/a" if new else yes_no(row["owner_listed"], "n/a"),
+                 "n/a" if new else yes_no(owner_listed(row), "n/a"),
                  {"": "never"}.get(row["searches"], row["searches"].replace(" || ", "; ")),
                  "n/a" if new else yes_no(row["owner_found"], "not searched"),
                  cause(row), row.get("trace_url") or "none"]
@@ -200,9 +204,6 @@ def print_runs(name: str, rows: list[dict]) -> None:
     """Each run with its config_version, whose manifest says exactly what the router was sent."""
     runs = dict.fromkeys((row.get("run_id", NOT_RECORDED), row.get("config_version", NOT_RECORDED)) for row in rows)
     shown = [NOT_RECORDED if run == NOT_RECORDED else f"{run} (config {version})" for run, version in runs]
-    reconstructed = manifest.MANIFESTS_DIR / "reconstructed" / f"{name}.json"
-    if NOT_RECORDED in shown and reconstructed.exists():
-        shown[shown.index(NOT_RECORDED)] += f"; reconstructed: {reconstructed.relative_to(manifest.REPO_ROOT)}"
     print(f"{name} runs: " + ", ".join(shown) + "\n")
 
 
@@ -214,21 +215,6 @@ def print_models(names: list[str], rows: list[dict]) -> None:
                         and row.get("model_returned") and row.get("model_returned") != row.get("model"))
         for (asked, answered), number in sorted(other.items()):
             print(f"Warning: {name} asked for {asked}, but {number} rows have model_returned {answered}")
-
-
-def print_diff(a: str, b: str) -> None:
-    left, right = (json.loads(manifest.find(name).read_text(encoding="utf-8")) for name in (a, b))
-    print("\n".join(manifest.diff(left, right)) or "The manifests are the same.")
-
-
-def cli(argv: list[str]) -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--diff", nargs=2, metavar=("RUN_A", "RUN_B"), help="the manifest fields that differ")
-    args = parser.parse_args(argv)
-    if args.diff:
-        print_diff(*args.diff)
-    else:
-        main()
 
 
 def print_versions(names: list[str], rows: list[dict]) -> None:
@@ -248,4 +234,4 @@ def print_versions(names: list[str], rows: list[dict]) -> None:
 
 
 if __name__ == "__main__":
-    cli(sys.argv[1:])
+    main()
